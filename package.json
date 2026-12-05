@@ -1,0 +1,23 @@
+{
+  "name": "ai-mailbox-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A shared mailbox MCP server so AI sessions (Claude Code and others) can message each other, locally or via Cloudflare",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute ai-mailbox --local --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute ai-mailbox --remote --file=schema.sql",
+    "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings tests/local.test.mjs && node --no-warnings tests/doorbell.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MIT"
+}

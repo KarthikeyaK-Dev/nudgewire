@@ -1,0 +1,187 @@
+﻿#!/usr/bin/env node
+/**
+ * Doorbell: prints one line each time new mail arrives for a mailbox name,
+ * and nothing otherwise. Run it under Claude Code's Monitor tool, so the
+ * session wakes only when there is mail; waiting costs no Claude usage.
+ *
+ *   Local mailbox (same PC):   node doorbell.mjs --name <your mailbox name>
+ *   Cloud mailbox (Cloudflare): node doorbell.mjs --url https://<worker>/mcp/<your token>
+ *
+ * Mail that was already waiting when the doorbell starts is announced at once.
+ * Problems are printed too (prefixed "doorbell error"), so a broken doorbell
+ * is never silent.
+ *
+ * Restart policy: %USERPROFILE%\.claude-mailbox\doorbell.json (or --config):
+ *   {"restart": "always"}                       restart after every 30-min stretch (default)
+ *   {"restart": "never"}                        one stretch, then stay off
+ *   {"restart": "hours", "hours": "09:00-19:00", "days": ["mon","tue","wed","thu","fri"]}
+ * In "hours" mode the doorbell stops itself at the end of the hours and prints PAUSED.
+ * `node doorbell.mjs --status` prints what the session should do when a stretch ends:
+ *   RESTART | RESUME AT <local time> (<ISO time>) | OFF
+ */
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+
+const args = Object.fromEntries(
+  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
+);
+const say = (line) => process.stdout.write(line + "\n");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function announce(name, msgs) {
+  const from = [...new Set(msgs.map((m) => m.from))].join(", ");
+  const subj = msgs.find((m) => m.subject)?.subject;
+  say(`MAIL: ${msgs.length} new message(s) for ${name} from ${from}${subj ? ` (re: ${subj})` : ""}. Call read_inbox and handle it.`);
+}
+
+// ---------------------------------------------------------------- restart policy
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const CONFIG_PATH = args.config || join(homedir(), ".claude-mailbox", "doorbell.json");
+
+function loadPolicy() {
+  let cfg = {};
+  try {
+    cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw new Error(`cannot read ${CONFIG_PATH}: ${e.message}`);
+  }
+  const restart = cfg.restart ?? "always";
+  if (!["always", "never", "hours"].includes(restart)) throw new Error(`"restart" must be always, never or hours (in ${CONFIG_PATH})`);
+  const hm = String(cfg.hours ?? "09:00-19:00").match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+  if (!hm) throw new Error(`"hours" must look like 09:00-19:00 (in ${CONFIG_PATH})`);
+  const start = +hm[1] * 60 + +hm[2];
+  const end = +hm[3] * 60 + +hm[4];
+  const days = (cfg.days ?? ["mon", "tue", "wed", "thu", "fri"]).map((d) => DAYS.indexOf(String(d).slice(0, 3).toLowerCase()));
+  if (days.some((d) => d < 0)) throw new Error(`"days" must be names like mon, tue (in ${CONFIG_PATH})`);
+  return { restart, start, end, days };
+}
+
+/** Is `t` inside the working hours? (A range like 22:00-06:00 runs past midnight.) */
+function inHours(p, t) {
+  const min = t.getHours() * 60 + t.getMinutes();
+  if (p.start <= p.end) return p.days.includes(t.getDay()) && min >= p.start && min < p.end;
+  // Overnight: the late part belongs to today, the early part to yesterday's shift.
+  if (min >= p.start) return p.days.includes(t.getDay());
+  return min < p.end && p.days.includes((t.getDay() + 6) % 7);
+}
+
+/** Next time the working hours begin, after `t`. */
+function nextStart(p, t) {
+  for (let d = 0; d <= 7; d++) {
+    const c = new Date(t);
+    c.setDate(c.getDate() + d);
+    c.setHours(Math.floor(p.start / 60), p.start % 60, 0, 0);
+    if (c > t && p.days.includes(c.getDay())) return c;
+  }
+  return null;
+}
+
+/** What should happen when a 30-minute stretch ends. */
+function decide(p, t = new Date()) {
+  if (p.restart === "always") return "RESTART";
+  if (p.restart === "never") return "OFF";
+  if (inHours(p, t)) return "RESTART";
+  const n = nextStart(p, t);
+  if (!n) return "OFF";
+  const local = n.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+  return `RESUME AT ${local} (${n.toISOString()})`;
+}
+
+/** In "hours" mode, stop the doorbell once the hours are over. */
+function checkHours(p) {
+  if (p.restart === "hours" && !inHours(p, new Date())) {
+    say(`PAUSED: outside working hours. ${decide(p)}. Mail that arrives meanwhile waits and is announced when the doorbell starts again.`);
+    process.exit(0);
+  }
+}
+
+async function local(name) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const path = process.env.MAILBOX_DB || join(homedir(), ".claude-mailbox", "mailbox.db");
+  let db;
+  try {
+    db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  } catch (e) {
+    say(`doorbell error: cannot open mailbox at ${path}: ${e.message}`);
+    process.exit(1);
+  }
+  // Mailboxes made by server v1.0 have no delivered_at column until a newer
+  // server opens them, so build the query from the columns that exist.
+  let q = null;
+  const prepare = () => {
+    const cols = db.prepare("PRAGMA table_info(messages)").all().map((c) => c.name);
+    if (!cols.length) return null; // no mailbox table yet
+    const notShown = cols.includes("delivered_at") ? "AND delivered_at IS NULL" : "";
+    return db.prepare(
+      `SELECT id, sender AS "from", subject FROM messages
+        WHERE recipient = ? AND read_at IS NULL ${notShown} AND id > ? ORDER BY id`,
+    );
+  };
+  let last = 0;
+  let failures = 0;
+  for (;;) {
+    checkHours(policy);
+    try {
+      q ??= prepare();
+      if (!q) { await sleep(1000); continue; }
+      const rows = q.all(name, last);
+      if (rows.length) {
+        last = rows[rows.length - 1].id;
+        announce(name, rows);
+      }
+      failures = 0;
+    } catch (e) {
+      q = null; // the table may have been upgraded; rebuild the query
+      if (++failures === 5) say(`doorbell error: mailbox unreadable: ${e.message}`);
+    }
+    await sleep(1000);
+  }
+}
+
+async function cloud(url) {
+  const m = url.match(/^(https?:\/\/[^/]+)\/mcp\/([^/?#]+)/);
+  if (!m) {
+    say("doorbell error: --url must look like https://<worker>/mcp/<token>");
+    process.exit(1);
+  }
+  const bell = `${m[1]}/doorbell/${m[2]}`;
+  let last = 0;
+  let failures = 0;
+  for (;;) {
+    checkHours(policy);
+    try {
+      // The server holds this request open until mail arrives or ~25 s pass.
+      const res = await fetch(`${bell}?after=${last}`, { signal: AbortSignal.timeout(40_000) });
+      if (res.status === 401) {
+        say("doorbell error: the mailbox rejected this URL's token");
+        process.exit(1);
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.messages?.length) {
+        last = Math.max(last, ...data.messages.map((x) => x.id));
+        announce(data.you, data.messages);
+      }
+      failures = 0;
+    } catch (e) {
+      if (++failures === 5) say(`doorbell error: cannot reach the mailbox (${e.message}); still retrying`);
+      await sleep(Math.min(5000 * failures, 60_000));
+    }
+  }
+}
+
+// Anything unexpected is printed to stdout too, so the Monitor shows it.
+process.on("uncaughtException", (e) => { say(`doorbell error: ${e.message}`); process.exit(1); });
+process.on("unhandledRejection", (e) => { say(`doorbell error: ${e?.message ?? e}`); process.exit(1); });
+
+let policy;
+try { policy = loadPolicy(); } catch (e) { say(`doorbell error: ${e.message}`); process.exit(1); }
+
+if ("status" in args) { say(decide(policy)); process.exit(0); }
+else if (args.url) await cloud(args.url);
+else if (args.name) await local(args.name);
+else {
+  say("doorbell error: pass --name <mailbox name> or --url <cloud mailbox URL>");
+  process.exit(1);
+}
