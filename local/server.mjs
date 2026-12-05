@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Local AI Mailbox: an MCP server (stdio) that lets Claude Code sessions on
+ * Nudgewire (local): an MCP server (stdio) that lets Claude Code sessions on
  * this PC message each other. Every session starts its own copy of this
  * server; they all share one SQLite file, so a message sent by one session is
  * in the other's inbox at once. Works whichever claude.ai account each
  * session is logged into. Nothing leaves this computer.
  *
- * Names: <MAILBOX_AGENT>-<project folder>, e.g. "personal-ledger-migration-agent".
- * MAILBOX_AGENT defaults to the account taken from CLAUDE_CONFIG_DIR
- * (".claude-work" -> "work"). MAILBOX_NAME sets the whole name instead.
+ * Names: <NUDGEWIRE_AGENT>-<project folder>, e.g. "personal-ledger-migration-agent".
+ * NUDGEWIRE_AGENT defaults to the account taken from CLAUDE_CONFIG_DIR
+ * (".claude-work" -> "work"). NUDGEWIRE_NAME sets the whole name instead.
  * Senders may use just the prefix ("work") when only one session has it.
  *
  * A session holds its name with a secret claim token. Another session can't
@@ -21,19 +21,37 @@
  * handled when you reply in its thread or call ack. Unhandled mail is handed
  * out once more after 10 minutes, then counted as handled.
  *
- * Storage: %USERPROFILE%\.claude-mailbox\mailbox.db (or MAILBOX_DB).
+ * Storage: %USERPROFILE%\.nudgewire\nudgewire.db (or NUDGEWIRE_DB). Mail from the
+ * pre-rename ~/.claude-mailbox is copied over on first start; MAILBOX_* names still work.
  * Needs Node 22.13+ (built-in node:sqlite).
  */
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
+/** NUDGEWIRE_<KEY>, or the pre-rename MAILBOX_<KEY>. */
+const setting = (key) => process.env[`NUDGEWIRE_${key}`] || process.env[`MAILBOX_${key}`] || "";
+
 // ---------------------------------------------------------------- database
-const DB_PATH = process.env.MAILBOX_DB || join(homedir(), ".claude-mailbox", "mailbox.db");
+const DB_PATH = setting("DB") || join(homedir(), ".nudgewire", "nudgewire.db");
 mkdirSync(dirname(DB_PATH), { recursive: true });
+{
+  // One-time move from the pre-rename location (~/.claude-mailbox/mailbox.db).
+  // VACUUM INTO makes a consistent copy even while the old file is in use.
+  const old = join(homedir(), ".claude-mailbox", "mailbox.db");
+  if (!setting("DB") && !existsSync(DB_PATH) && existsSync(old)) {
+    try {
+      const src = new DatabaseSync(old, { timeout: 10000 });
+      src.exec(`VACUUM INTO '${DB_PATH.replaceAll("'", "''")}'`);
+      src.close();
+    } catch (e) {
+      process.stderr.write(`nudgewire: could not copy the old mailbox (${e.message}); starting a new one\n`);
+    }
+  }
+}
 const db = new DatabaseSync(DB_PATH, { timeout: 10000 }); // wait for other sessions' locks
 db.exec("PRAGMA busy_timeout = 10000;");
 db.exec("PRAGMA journal_mode = WAL;");
@@ -88,7 +106,7 @@ const MIGRATIONS = [
 // ---------------------------------------------------------------- settings
 const MAX_BODY = 20000;
 const MAX_SUBJECT = 200;
-const THREAD_MAX = Number(process.env.MAILBOX_THREAD_MAX) || 60; // stops endless AI-to-AI loops
+const THREAD_MAX = Number(setting("THREAD_MAX")) || 60; // stops endless AI-to-AI loops
 const CLAIM_IDLE_MS = 10 * 60_000; // a name is free after its holder is idle this long
 const REDELIVER_MS = 10 * 60_000; // unhandled mail is handed out again after this
 const ALL_ACTIVE_MS = 24 * 3600_000; // "all" means sessions active in the last day
@@ -101,12 +119,12 @@ const TOKEN = randomUUID(); // this session's claim on its name; never leaves th
 class ToolError extends Error {}
 
 const ACCOUNT = clean(
-  process.env.MAILBOX_AGENT ||
+  setting("AGENT") ||
   (process.env.CLAUDE_CONFIG_DIR ? basename(process.env.CLAUDE_CONFIG_DIR) : "").replace(/^\.?claude-?/, "") ||
   "claude",
 );
 function defaultName() {
-  if (process.env.MAILBOX_NAME) return clean(process.env.MAILBOX_NAME);
+  if (setting("NAME")) return clean(setting("NAME"));
   return clean(`${ACCOUNT}-${basename(process.cwd())}`) || "claude";
 }
 
@@ -456,7 +474,7 @@ async function handle(msg) {
       return send({ jsonrpc: "2.0", id, result: {
         protocolVersion: params.protocolVersion || "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "ai-mailbox-local", version: "1.1.0" },
+        serverInfo: { name: "nudgewire-local", version: "1.2.0" },
         instructions: instructions() } });
     }
     if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });

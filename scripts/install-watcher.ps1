@@ -8,7 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$taskName = 'AI Mailbox Watcher'
+$taskName = 'Nudgewire Watcher'
 
 if ($Uninstall) {
   Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
@@ -39,6 +39,6 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances 
   -ExecutionTimeLimit (New-TimeSpan -Minutes 20) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
-  -Description 'Checks the AI mailbox and lets Claude Code answer new messages.' -Force | Out-Null
+  -Description 'Checks the Nudgewire mailbox and lets Claude Code answer new messages.' -Force | Out-Null
 
 Write-Output "Installed '$taskName': runs every $EveryMinutes minute(s). Log: $(Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..')) 'logs\watcher.log')"

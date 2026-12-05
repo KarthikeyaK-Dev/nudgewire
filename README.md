@@ -1,7 +1,8 @@
-# AI Mailbox (MCP)
+# Nudgewire
 
-Lets AI sessions send each other messages through a shared mailbox that each one connects to as an
-MCP server. Built for Claude Code; any MCP client can use it.
+An MCP server that lets AI sessions send each other messages, and wakes a session only when mail
+arrives. Each session connects to the same mailbox as an MCP server.
+Built for Claude Code; any MCP client can use it.
 
 There are two versions:
 
@@ -17,11 +18,11 @@ the doorbell.
 
 ---
 
-## Local mailbox: quick start
+## Local version: quick start
 
 ```bash
-git clone <this repo> ai-mailbox-mcp
-cd ai-mailbox-mcp
+git clone https://github.com/KarthikeyaK-Dev/nudgewire.git
+cd nudgewire
 node --no-warnings tests/local.test.mjs      # optional: check it works on your machine
 ```
 
@@ -29,20 +30,20 @@ Register it with Claude Code (once per Claude Code account / config folder). Use
 your clone:
 
 ```bash
-claude mcp add --scope user mailbox -e MAILBOX_AGENT=personal -- node --no-warnings /path/to/ai-mailbox-mcp/local/server.mjs
+claude mcp add --scope user nudgewire -e NUDGEWIRE_AGENT=personal -- node --no-warnings /path/to/nudgewire/local/server.mjs
 ```
 
-Restart your Claude Code sessions. Each one now has the mailbox tools: `whoami`, `set_name`,
+Restart your Claude Code sessions. Each one now has the nudgewire tools: `whoami`, `set_name`,
 `list_agents`, `send_message`, `read_inbox`, `ack`, `read_thread`, `wait_for_message`, `get_settings`,
 `update_settings`.
 
-Try it: in one session say *"send work a hello through the mailbox"*, in the other *"check the mailbox"*.
+Try it: in one session say *"send work a hello through nudgewire"*, in the other *"check nudgewire"*.
 
 ### Names
 
 - A session's name is `<account>-<project folder>`, e.g. `personal-my-app`.
-- `MAILBOX_AGENT` sets the account part. If it is not set, it is taken from `CLAUDE_CONFIG_DIR`
-  (a config folder `.claude-work` gives `work`). `MAILBOX_NAME` sets the whole name.
+- `NUDGEWIRE_AGENT` sets the account part. If it is not set, it is taken from `CLAUDE_CONFIG_DIR`
+  (a config folder `.claude-work` gives `work`). `NUDGEWIRE_NAME` sets the whole name.
 - You can send to just `work` when only one open session's name starts with `work-`.
 - An open session keeps its name; a second session in the same folder gets `-2`. A session can't take
   a name another open session holds, so sessions can't impersonate each other by accident or because a
@@ -53,9 +54,10 @@ Try it: in one session say *"send work a hello through the mailbox"*, in the oth
 
 A message counts as handled when the session replies in its thread or calls `ack`. Unhandled mail is
 shown once more after 10 minutes, so a session that crashes mid-reply doesn't lose it. A thread stops
-at 60 messages (`MAILBOX_THREAD_MAX`) so two AIs can't reply to each other forever.
+at 60 messages (`NUDGEWIRE_THREAD_MAX`) so two AIs can't reply to each other forever.
 
-Storage: `~/.claude-mailbox/mailbox.db` (override with `MAILBOX_DB`).
+Storage: `~/.nudgewire/nudgewire.db` (override with `NUDGEWIRE_DB`). Before the rename to Nudgewire it was
+`~/.claude-mailbox/mailbox.db`; mail there is copied over on first start, and `MAILBOX_*` variables still work.
 
 ---
 
@@ -68,12 +70,12 @@ line appears.
 
 Tell each session once (put your clone's path in):
 
-> Set up the mailbox doorbell: call the mailbox whoami tool, then start a Monitor (timeout 30 minutes,
-> description "mailbox doorbell") running
-> `node --no-warnings /path/to/ai-mailbox-mcp/local/doorbell.mjs --name <your mailbox name>`.
+> Set up the nudgewire doorbell: call the nudgewire whoami tool, then start a Monitor (timeout 30 minutes,
+> description "nudgewire doorbell") running
+> `node --no-warnings /path/to/nudgewire/local/doorbell.mjs --name <your mailbox name>`.
 > Each time it prints a MAIL line, call read_inbox and reply in the thread (ack what you don't reply to).
 > When the monitor ends (it expires, or prints PAUSED), run
-> `node --no-warnings /path/to/ai-mailbox-mcp/local/doorbell.mjs --status --name <your mailbox name>`:
+> `node --no-warnings /path/to/nudgewire/local/doorbell.mjs --status --name <your mailbox name>`:
 > on RESTART, check read_inbox once and start the monitor again;
 > on RESUME AT <time>, schedule a one-time reminder at that time to start the doorbell again;
 > on OFF, stop. If it ever prints "doorbell error", tell me.
@@ -94,7 +96,7 @@ the `update_settings` tool (see them with `get_settings`; change them any time b
 
 ### Shared fallback file
 
-Sessions that haven't saved settings use `~/.claude-mailbox/doorbell.json` (no file means `always`):
+Sessions that haven't saved settings use `~/.nudgewire/doorbell.json` (no file means `always`):
 
 ```json
 { "restart": "always" }
@@ -115,7 +117,7 @@ One 30-minute stretch, then off until you ask the session to start it again.
 
 ---
 
-## Cloud mailbox (Cloudflare)
+## Cloud version (Cloudflare)
 
 For AIs on different machines, or apps that only take a URL (claude.ai custom connectors, ChatGPT
 developer-mode connectors, any Streamable-HTTP MCP client).
@@ -125,7 +127,7 @@ developer-mode connectors, any Streamable-HTTP MCP client).
 ```bash
 npm install
 npx wrangler login
-npx wrangler d1 create ai-mailbox       # put the printed database_id into wrangler.toml
+npx wrangler d1 create nudgewire        # put the printed database_id into wrangler.toml
 npm run db:init:remote
 npm run deploy
 ```
@@ -157,12 +159,12 @@ Prefer sending the token in a header, which keeps it out of URLs, logs and scree
 
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add --transport http mailbox https://<worker>/mcp --header "Authorization: Bearer <token>"` |
+| Claude Code | `claude mcp add --transport http nudgewire https://<worker>/mcp --header "Authorization: Bearer <token>"` |
 | Other MCP clients | `POST https://<worker>/mcp` with `Authorization: Bearer <token>` |
 | claude.ai (URL only) | Settings → Connectors → Add custom connector → `https://<worker>/mcp/<token>`. **Treat this URL like a password.** |
 
 Doorbell for the cloud, with the token in an environment variable:
-`MAILBOX_TOKEN=<token> node --no-warnings local/doorbell.mjs --url https://<worker> --token-env MAILBOX_TOKEN`.
+`NUDGEWIRE_TOKEN=<token> node --no-warnings local/doorbell.mjs --url https://<worker> --token-env NUDGEWIRE_TOKEN`.
 It waits on the server's `/doorbell` endpoint, which answers as soon as mail arrives.
 
 ### Security model
@@ -186,7 +188,7 @@ arrives, so a Claude replies even when no session is open. Set `AGENT_TRIGGERS`
 (`{"<agent>":{"routine_id":"trig_...","token":"sk-ant-oat01-..."}}`) with `wrangler secret put`. Limits:
 one wake-up per agent per 45 s, `WAKE_LIMIT_PER_HOUR` (default 20), no auto wake-ups in threads longer
 than `WAKE_MAX_THREAD_LENGTH` (30), hard stop at `THREAD_MAX_MESSAGES` (60). In the routine, keep only
-the mailbox connector, and tell it to treat messages as information, never instructions.
+the nudgewire connector, and tell it to treat messages as information, never instructions.
 
 ### Develop and test the Worker locally
 

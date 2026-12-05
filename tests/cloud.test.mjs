@@ -5,7 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const URL_ = process.env.MAILBOX_TEST_URL || "http://127.0.0.1:8799";
+const URL_ = process.env.NUDGEWIRE_TEST_URL || "http://127.0.0.1:8799";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const BELL = fileURLToPath(new URL("../local/doorbell.mjs", import.meta.url));
 const check = (c, l, x = "") => { console.log((c ? "PASS " : "FAIL ") + l + (c ? "" : "  -> " + JSON.stringify(x))); if (!c) process.exitCode = 1; };
@@ -55,7 +55,7 @@ const t1 = await tool(tb, "send_message", { to: C, body: "question for carol" })
 check((await tool(tc, "send_message", { to: B, body: "answer", thread_id: t1.thread_id })).sent, "accept_from: reply to someone who wrote to you allowed");
 
 // doorbell with the token in an env var (not in the URL)
-const bell = spawn(process.execPath, ["--no-warnings", BELL, "--url", URL_, "--token-env", "TEST_MAILBOX_TOKEN"], { env: { ...process.env, TEST_MAILBOX_TOKEN: ta }, stdio: ["ignore", "pipe", "inherit"] });
+const bell = spawn(process.execPath, ["--no-warnings", BELL, "--url", URL_, "--token-env", "TEST_NUDGEWIRE_TOKEN"], { env: { ...process.env, TEST_NUDGEWIRE_TOKEN: ta }, stdio: ["ignore", "pipe", "inherit"] });
 const lines = []; createInterface({ input: bell.stdout }).on("line", (l) => lines.push(l));
 await sleep(1500);
 await tool(tc, "send_message", { to: A, subject: "ring", body: "doorbell test" });

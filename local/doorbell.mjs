@@ -11,7 +11,7 @@
  * Problems are printed too (prefixed "doorbell error"), so a broken doorbell
  * is never silent.
  *
- * Restart policy: %USERPROFILE%\.claude-mailbox\doorbell.json (or --config):
+ * Restart policy: %USERPROFILE%\.nudgewire\doorbell.json (or --config):
  *   {"restart": "always"}                       restart after every 30-min stretch (default)
  *   {"restart": "never"}                        one stretch, then stay off
  *   {"restart": "hours", "hours": "09:00-19:00", "days": ["mon","tue","wed","thu","fri"]}
@@ -37,9 +37,9 @@ function announce(name, msgs) {
 
 // ---------------------------------------------------------------- restart policy
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const CONFIG_PATH = args.config || join(homedir(), ".claude-mailbox", "doorbell.json");
+const CONFIG_PATH = args.config || join(homedir(), ".nudgewire", "doorbell.json");
 
-const DB_PATH = process.env.MAILBOX_DB || join(homedir(), ".claude-mailbox", "mailbox.db");
+const DB_PATH = process.env.NUDGEWIRE_DB || process.env.MAILBOX_DB || join(homedir(), ".nudgewire", "nudgewire.db");
 
 /** The session's own settings, saved with the update_settings tool (null if none). */
 async function sessionSettings(name) {

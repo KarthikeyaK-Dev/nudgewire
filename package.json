@@ -1,13 +1,13 @@
 {
-  "name": "ai-mailbox-mcp",
+  "name": "nudgewire",
   "version": "1.0.0",
   "private": true,
-  "description": "A shared mailbox MCP server so AI sessions (Claude Code and others) can message each other, locally or via Cloudflare",
+  "description": "Nudgewire: an MCP server that lets AI sessions (Claude Code and others) message each other, and wakes them only when mail arrives. Local or on Cloudflare.",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:init:local": "wrangler d1 execute ai-mailbox --local --file=schema.sql",
-    "db:init:remote": "wrangler d1 execute ai-mailbox --remote --file=schema.sql",
+    "db:init:local": "wrangler d1 execute nudgewire --local --file=schema.sql",
+    "db:init:remote": "wrangler d1 execute nudgewire --remote --file=schema.sql",
     "typecheck": "tsc --noEmit",
     "test": "node --no-warnings tests/local.test.mjs && node --no-warnings tests/doorbell.test.mjs && node --no-warnings tests/cloud.test.mjs"
   },
@@ -19,5 +19,18 @@
   "engines": {
     "node": ">=22.13"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "claude-code",
+    "agents",
+    "messaging",
+    "cloudflare-workers"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KarthikeyaK-Dev/nudgewire.git"
+  }
 }

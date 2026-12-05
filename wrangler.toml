@@ -1,11 +1,11 @@
-name = "ai-mailbox-mcp"
+name = "nudgewire"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "ai-mailbox"
-# Replace with the id printed by: npx wrangler d1 create ai-mailbox
+database_name = "nudgewire"
+# Replace with the id printed by: npx wrangler d1 create nudgewire
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 # AGENT_TOKENS is a secret, not a var. Set it with:

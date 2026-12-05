@@ -1,5 +1,5 @@
 // Doorbell tests. Local mode always runs; cloud mode runs when a worker is
-// listening on MAILBOX_TEST_URL (e.g. `npm run dev` on port 8799 with the
+// listening on NUDGEWIRE_TEST_URL (e.g. `npm run dev` on port 8799 with the
 // dev tokens from .dev.vars.example).
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../local/server.mjs", import.meta.url));
 const BELL = fileURLToPath(new URL("../local/doorbell.mjs", import.meta.url));
-const DIR = tmpdir() + "/ai-mailbox-bell-test";
-const DB = DIR + "/mailbox.db";
+const DIR = tmpdir() + "/nudgewire-bell-test";
+const DB = DIR + "/nudgewire.db";
 mkdirSync(DIR + "/p", { recursive: true });
 mkdirSync(DIR + "/w", { recursive: true });
 for (const s of ["", "-wal", "-shm"]) rmSync(DB + s, { force: true });
@@ -20,14 +20,14 @@ const check = (c, l, x = "") => { console.log((c ? "PASS " : "FAIL ") + l + (c ?
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function server(account, cwd) {
-  const p = spawn(process.execPath, ["--no-warnings", SERVER], { cwd: `${DIR}/${cwd}`, env: { ...process.env, MAILBOX_AGENT: account, CLAUDE_CONFIG_DIR: "", MAILBOX_DB: DB }, stdio: ["pipe", "pipe", "inherit"] });
+  const p = spawn(process.execPath, ["--no-warnings", SERVER], { cwd: `${DIR}/${cwd}`, env: { ...process.env, NUDGEWIRE_AGENT: account, CLAUDE_CONFIG_DIR: "", NUDGEWIRE_DB: DB }, stdio: ["pipe", "pipe", "inherit"] });
   const waiting = new Map(); let id = 0;
   createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
   const tool = (n, a = {}) => new Promise((res) => { const i = ++id; waiting.set(i, (m) => res(m.result.isError ? { ERROR: m.result.content[0].text } : JSON.parse(m.result.content[0].text))); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: i, method: "tools/call", params: { name: n, arguments: a } }) + "\n"); });
   return { p, tool };
 }
 function bell(args) {
-  const p = spawn(process.execPath, ["--no-warnings", BELL, ...args], { env: { ...process.env, MAILBOX_DB: DB }, stdio: ["ignore", "pipe", "inherit"] });
+  const p = spawn(process.execPath, ["--no-warnings", BELL, ...args], { env: { ...process.env, NUDGEWIRE_DB: DB }, stdio: ["ignore", "pipe", "inherit"] });
   const lines = [];
   createInterface({ input: p.stdout }).on("line", (l) => lines.push(l));
   return { p, lines };
@@ -83,7 +83,7 @@ b.p.kill();
   const S = server("work", "w");
   const name = (await S.tool("whoami")).you;
   const { execFileSync } = await import("node:child_process");
-  const st = () => execFileSync(process.execPath, ["--no-warnings", BELL, "--status", "--name", name], { env: { ...process.env, MAILBOX_DB: DB }, encoding: "utf8" }).trim();
+  const st = () => execFileSync(process.execPath, ["--no-warnings", BELL, "--status", "--name", name], { env: { ...process.env, NUDGEWIRE_DB: DB }, encoding: "utf8" }).trim();
   check(st() === "RESTART", "session settings: none saved -> default");
   await S.tool("update_settings", { restart: "never" });
   check(st() === "OFF", "session settings: never -> OFF for this session");
@@ -96,7 +96,7 @@ check(await waitFor(() => bad.lines.some((l) => l.startsWith("doorbell error")),
 P.p.kill(); W.p.kill();
 
 // ---------------- cloud
-const URL_ = process.env.MAILBOX_TEST_URL || "http://127.0.0.1:8799";
+const URL_ = process.env.NUDGEWIRE_TEST_URL || "http://127.0.0.1:8799";
 let up = false;
 try { up = (await fetch(URL_ + "/health")).ok; } catch {}
 if (!up) {

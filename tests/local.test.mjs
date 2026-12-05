@@ -6,14 +6,14 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 const SERVER = fileURLToPath(new URL("../local/server.mjs", import.meta.url));
-const DIR = tmpdir() + "/ai-mailbox-test";
+const DIR = tmpdir() + "/nudgewire-test";
 const DB = DIR + "/test2-mailbox.db";
 for (const s of ["", "-wal", "-shm"]) rmSync(DB + s, { force: true });
 for (const d of ["ledger", "proj-w", "other"]) mkdirSync(`${DIR}/${d}`, { recursive: true });
 setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, 60000).unref();
 
 function start(env, cwd) {
-  const p = spawn(process.execPath, ["--no-warnings", SERVER], { cwd: `${DIR}/${cwd}`, env: { ...process.env, MAILBOX_AGENT: "", CLAUDE_CONFIG_DIR: "", MAILBOX_DB: DB, ...env }, stdio: ["pipe", "pipe", "inherit"] });
+  const p = spawn(process.execPath, ["--no-warnings", SERVER], { cwd: `${DIR}/${cwd}`, env: { ...process.env, MAILBOX_AGENT: "", MAILBOX_NAME: "", MAILBOX_DB: "", NUDGEWIRE_NAME: "", NUDGEWIRE_AGENT: "", CLAUDE_CONFIG_DIR: "", NUDGEWIRE_DB: DB, ...env }, stdio: ["pipe", "pipe", "inherit"] });
   const waiting = new Map(); let id = 0;
   createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
   const rpc = (method, params) => new Promise((res) => { const i = ++id; waiting.set(i, res); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: i, method, params }) + "\n"); });
@@ -25,7 +25,7 @@ const check = (c, l, extra = "") => { console.log((c ? "PASS " : "FAIL ") + l + 
 // --- old-schema DB (v0) gets migrated
 { const d = new DatabaseSync(DB); d.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, broadcast INTEGER NOT NULL DEFAULT 0, subject TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT); CREATE TABLE agents (name TEXT PRIMARY KEY, last_seen TEXT NOT NULL); INSERT INTO messages (thread_id,sender,recipient,body,created_at) VALUES ('old','x','y','old mail','2026-01-01');`); d.close(); }
 
-const P = start({ MAILBOX_AGENT: "personal" }, "ledger");
+const P = start({ NUDGEWIRE_AGENT: "personal" }, "ledger");
 const W = start({ CLAUDE_CONFIG_DIR: "/x/.claude-work" }, "proj-w");
 const pw = await P.tool("whoami"), ww = await W.tool("whoami");
 check(pw.you === "personal-ledger", "name = account-folder (env)", pw);
@@ -33,7 +33,7 @@ check(ww.you === "work-proj-w", "account taken from CLAUDE_CONFIG_DIR", ww);
 { const d = new DatabaseSync(DB); check(d.prepare("PRAGMA user_version").get().user_version === 2 && d.prepare("SELECT body FROM messages").get().body === "old mail", "old DB migrated, old mail kept"); d.close(); }
 
 // S1: identity
-const P2 = start({ MAILBOX_AGENT: "personal" }, "ledger");
+const P2 = start({ NUDGEWIRE_AGENT: "personal" }, "ledger");
 check((await P2.tool("whoami")).you === "personal-ledger-2", "2nd session same project gets -2");
 check((await P2.tool("set_name", { name: "work-proj-w" })).ERROR, "can't take a live session's name");
 check((await P2.tool("set_name", { name: "helper" })).you === "helper", "can take a free name");
@@ -82,14 +82,14 @@ check(got.count === 1 && Date.now() - t0 < 4000, "wait_for_message live");
 
 // restart: name comes back
 await P.close();
-const P3 = start({ MAILBOX_AGENT: "personal" }, "ledger");
+const P3 = start({ NUDGEWIRE_AGENT: "personal" }, "ledger");
 check((await P3.tool("whoami")).you === "personal-ledger", "restarted session gets its name back");
 
 
 // ---- review fixes
 // legacy one-word names: "work" row from v1.0 with unread mail, no session behind it
 { const d = new DatabaseSync(DB); d.exec("INSERT OR REPLACE INTO agents (name,last_seen) VALUES ('legacyacct','2026-12-05T00:00:00Z'); INSERT INTO messages (thread_id,sender,recipient,body,created_at) VALUES ('lt','personal-ledger','legacyacct','stranded','2026-12-05');"); d.close(); }
-const L = start({ MAILBOX_AGENT: "legacyacct" }, "other");
+const L = start({ NUDGEWIRE_AGENT: "legacyacct" }, "other");
 const lw = await L.tool("whoami");
 check(lw.you === "legacyacct-other" && lw.unhandled === 1, "new session adopts mail left for its old one-word name", lw);
 check(!(await P3.tool("list_agents")).agents.some((a) => a.name === "legacyacct"), "old one-word name removed");
@@ -106,7 +106,7 @@ check(sw.to?.[0] === "work-proj-w", "dead exact 'work' loses to live work-proj-w
 check((await P3.tool("send_message", { to: "work", body: "x" })).to?.[0] === "work-proj-w", "closed work-old ignored when a live work-* exists");
 
 // race: 4 sessions start at once in the same folder -> 4 different names
-const many = [1, 2, 3, 4].map(() => start({ MAILBOX_AGENT: "race" }, "other"));
+const many = [1, 2, 3, 4].map(() => start({ NUDGEWIRE_AGENT: "race" }, "other"));
 const names = await Promise.all(many.map((m) => m.tool("whoami").then((w) => w.you)));
 check(new Set(names).size === 4, "simultaneous starts get distinct names", names);
 for (const m of many) m.p.kill();
@@ -125,7 +125,7 @@ check((await W.tool("whoami")).settings_configured === true, "settings: now conf
 // accept_from: personal-ledger allowed, personal-ledger-2 not
 check((await P3.tool("send_message", { to: "work-proj-w", body: "allowed" })).sent, "accept_from: listed sender gets through");
 check((await P2.tool("send_message", { to: "work-proj-w", body: "sibling" })).sent, "accept_from: a listed name also covers its -2 sibling (same account and folder)");
-const X = start({ MAILBOX_AGENT: "stranger" }, "other");
+const X = start({ NUDGEWIRE_AGENT: "stranger" }, "other");
 await X.tool("whoami");
 check((await X.tool("send_message", { to: "work-proj-w", body: "blocked" })).ERROR?.includes("only accepts mail from"), "accept_from: others are refused");
 // but if work starts a thread with the stranger, the stranger may reply
@@ -135,3 +135,20 @@ X.p.kill();
 check((await W.tool("update_settings", { accept_from: "anyone" })).accept_from === "anyone", "accept_from: back to anyone");
 
 for (const x of [W, P2, P3]) x.p.kill();
+
+// ---- rename: mail in the old ~/.claude-mailbox is copied to ~/.nudgewire on first start
+{
+  const { existsSync } = await import("node:fs");
+  const home = `${DIR}/home-${Date.now()}`;
+  mkdirSync(`${home}/.claude-mailbox`, { recursive: true });
+  const old = new DatabaseSync(`${home}/.claude-mailbox/mailbox.db`);
+  old.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, broadcast INTEGER NOT NULL DEFAULT 0, subject TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT);
+            CREATE TABLE agents (name TEXT PRIMARY KEY, last_seen TEXT NOT NULL);
+            INSERT INTO messages (thread_id,sender,recipient,body,created_at) VALUES ('t','someone','renamed-other','kept across the rename','2026-12-05');`);
+  old.close();
+  const R = start({ NUDGEWIRE_DB: "", USERPROFILE: home, HOME: home, NUDGEWIRE_AGENT: "renamed" }, "other");
+  const w = await R.tool("whoami");
+  check(existsSync(`${home}/.nudgewire/nudgewire.db`), "rename: new mailbox file created in ~/.nudgewire");
+  check(w.unhandled === 1 && (await R.tool("read_inbox")).messages?.[0]?.body === "kept across the rename", "rename: old mail copied over", w);
+  R.p.kill();
+}

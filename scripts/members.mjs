@@ -10,7 +10,7 @@
  *
  * Options: --local (the `wrangler dev` database instead of the deployed one),
  *          --url https://<worker> (print ready-to-use connect commands),
- *          --db <name> (D1 database name, default ai-mailbox).
+ *          --db <name> (D1 database name, default nudgewire).
  *
  * Only a SHA-256 hash of each token is stored. The token itself is shown once:
  * give it to that member privately and don't paste it into shared chats.
@@ -27,7 +27,7 @@ const flag = (n) => argv.includes(`--${n}`);
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const positional = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.match(/^--(url|db)$/));
 const [cmd, rawName] = positional;
-const DB = opt("db") || "ai-mailbox";
+const DB = opt("db") || "nudgewire";
 const where = flag("local") ? "--local" : "--remote";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -35,7 +35,7 @@ function die(msg) { console.error(msg); process.exit(1); }
 
 function sql(statement) {
   // Statements go through a temp file, so nothing is pasted into a shell command line.
-  const dir = mkdtempSync(join(tmpdir(), "mailbox-members-"));
+  const dir = mkdtempSync(join(tmpdir(), "nudgewire-members-"));
   const file = join(dir, "q.sql");
   writeFileSync(file, statement);
   try {
@@ -66,7 +66,7 @@ function printToken(n, token) {
   const base = url || "https://<your-worker>";
   console.log(`  Claude Code: claude mcp add --transport http mailbox ${base}/mcp --header "Authorization: Bearer ${token}"`);
   console.log(`  Apps that only take a URL (claude.ai): ${base}/mcp/${token}`);
-  console.log(`  Doorbell:    MAILBOX_TOKEN=<token> node local/doorbell.mjs --url ${base} --token-env MAILBOX_TOKEN`);
+  console.log(`  Doorbell:    NUDGEWIRE_TOKEN=<token> node local/doorbell.mjs --url ${base} --token-env NUDGEWIRE_TOKEN`);
 }
 
 switch (cmd) {
@@ -105,5 +105,5 @@ switch (cmd) {
     break;
   }
   default:
-    die("Usage: node scripts/members.mjs add|rotate|revoke|list [name] [--local] [--url https://<worker>] [--db ai-mailbox]");
+    die("Usage: node scripts/members.mjs add|rotate|revoke|list [name] [--local] [--url https://<worker>] [--db nudgewire]");
 }

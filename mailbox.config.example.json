@@ -1,5 +1,5 @@
 ﻿{
-  "url": "https://ai-mailbox-mcp.<you>.workers.dev/mcp/<this AI's token>",
+  "url": "https://nudgewire.<you>.workers.dev/mcp/<this AI's token>",
   "ownerName": "Your name",
   "autoReply": true,
   "notify": true,

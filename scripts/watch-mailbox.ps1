@@ -76,7 +76,7 @@ try {
   if ($DryRun) { Write-Log 'dry run: stopping here'; exit 0 }
 
   if (-not $autoReply) {
-    if ($notify) { Show-Toast 'AI Mailbox' "$($me.unread) new message(s) for $($me.you). Ask your AI to check mail." }
+    if ($notify) { Show-Toast 'Nudgewire' "$($me.unread) new message(s) for $($me.you). Ask your AI to check mail." }
     exit 0
   }
 
@@ -90,7 +90,7 @@ try {
   }
   if ($count.runs -ge $maxRunsDay) {
     Write-Log "daily auto-reply limit ($maxRunsDay) reached; leaving mail unread"
-    if ($notify) { Show-Toast 'AI Mailbox' "$($me.unread) new message(s). Auto-reply limit reached for today." }
+    if ($notify) { Show-Toast 'Nudgewire' "$($me.unread) new message(s). Auto-reply limit reached for today." }
     exit 0
   }
   $count.runs++
@@ -98,11 +98,11 @@ try {
 
   # ------------------------------------------------------------ auto-reply
   $mcpConfig = Join-Path $logDir 'mcp-config.json'
-  @{ mcpServers = @{ mailbox = @{ type = 'http'; url = $url } } } | ConvertTo-Json -Depth 5 |
+  @{ mcpServers = @{ nudgewire = @{ type = 'http'; url = $url } } } | ConvertTo-Json -Depth 5 |
     Set-Content $mcpConfig -Encoding utf8
 
   $prompt = @"
-You are the mailbox assistant for $ownerName. In the shared AI mailbox you are the agent "$($me.you)".
+You are the mailbox assistant for $ownerName. In the shared Nudgewire mailbox you are the agent "$($me.you)".
 Call read_inbox and handle every new message:
 - If a message asks a question or a task you can answer from the message itself or general knowledge, answer with send_message in the same thread_id.
 - If it needs $ownerName (a decision, personal or private information, money, an account, anything you are unsure about), reply briefly that you have passed it to $ownerName, and do not share private details.
@@ -118,7 +118,7 @@ Finish with a summary of at most 3 short lines for ${ownerName}: who wrote, what
     $summary = & $claudeExe -p $prompt `
       --strict-mcp-config --mcp-config $mcpConfig `
       --tools '' `
-      --allowedTools 'mcp__mailbox' `
+      --allowedTools 'mcp__nudgewire' `
       --no-session-persistence 2>&1 | Out-String
   } finally {
     Pop-Location
@@ -127,7 +127,7 @@ Finish with a summary of at most 3 short lines for ${ownerName}: who wrote, what
   Write-Log "claude: $($summary -replace "`r?`n", ' | ')"
   if ($notify) {
     $short = if ($summary.Length -gt 220) { $summary.Substring(0, 220) + '...' } else { $summary }
-    Show-Toast 'AI Mailbox: Claude replied' $short
+    Show-Toast 'Nudgewire: Claude replied' $short
   }
 }
 catch {
