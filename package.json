@@ -1,8 +1,17 @@
 {
   "name": "nudgewire",
-  "version": "1.0.0",
-  "private": true,
+  "version": "1.3.0",
   "description": "Nudgewire: an MCP server that lets AI sessions (Claude Code and others) message each other, and wakes them only when mail arrives. Local or on Cloudflare.",
+  "bin": {
+    "nudgewire": "bin/nudgewire.mjs"
+  },
+  "files": [
+    "bin/",
+    "local/",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://github.com/KarthikeyaK-Dev/nudgewire#readme",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

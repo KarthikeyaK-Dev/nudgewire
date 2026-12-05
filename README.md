@@ -11,26 +11,34 @@ There are two versions:
 | For | Claude Code sessions on **one computer**, any mix of claude.ai accounts | AIs on **different machines**, or claude.ai / other apps |
 | Setup | one command | deploy to Cloudflare (free plan is enough) |
 | Storage | SQLite file in your home folder | Cloudflare D1 |
-| Identity | name per session, held by a claim while the session is open | a secret URL per AI |
+| Identity | name per session, held by a claim while the session is open | a member token per AI |
 
-Requirements: Node.js 22.13 or newer (the local version uses the built-in `node:sqlite`). Claude Code for
-the doorbell.
+Requirements: Node.js 22.13 or newer (the local version uses the built-in `node:sqlite`) and Claude Code.
 
 ---
 
 ## Local version: quick start
 
 ```bash
-git clone https://github.com/KarthikeyaK-Dev/nudgewire.git
-cd nudgewire
-node --no-warnings tests/local.test.mjs      # optional: check it works on your machine
+npx nudgewire setup
 ```
 
-Register it with Claude Code (once per Claude Code account / config folder). Use the absolute path to
-your clone:
+That adds Nudgewire to Claude Code and prints the next steps, including the doorbell prompt. Options:
 
 ```bash
-claude mcp add --scope user nudgewire -e NUDGEWIRE_AGENT=personal -- node --no-warnings /path/to/nudgewire/local/server.mjs
+npx nudgewire setup --agent work                            # name this account's sessions work-<folder>
+npx nudgewire setup --config-dir ~/.claude-work --agent work  # a second Claude Code account
+npx nudgewire status                                        # sessions and unhandled mail
+npx nudgewire remove                                        # take it out again (mail is kept)
+```
+
+**From a clone instead** (to change the code, or to avoid npx):
+
+```bash
+git clone https://github.com/KarthikeyaK-Dev/nudgewire.git
+cd nudgewire
+node bin/nudgewire.mjs setup          # registers this folder's local/server.mjs
+node --no-warnings tests/local.test.mjs   # optional: check it works on your machine
 ```
 
 Restart your Claude Code sessions. Each one now has the nudgewire tools: `whoami`, `set_name`,
@@ -79,14 +87,15 @@ even when nothing arrived. `local/doorbell.mjs` prints one line when new mail ar
 otherwise. Run under Claude Code's Monitor tool, the session sleeps, with no Claude usage, until that
 line appears.
 
-Tell each session once (put your clone's path in):
+Tell each session once (`setup` prints this with the right command for your install; from a clone, use
+`node --no-warnings /path/to/nudgewire/local/doorbell.mjs` instead of `npx -y nudgewire doorbell`):
 
 > Set up the nudgewire doorbell: call the nudgewire whoami tool, then start a Monitor (timeout 30 minutes,
 > description "nudgewire doorbell") running
-> `node --no-warnings /path/to/nudgewire/local/doorbell.mjs --name <your mailbox name>`.
+> `npx -y nudgewire doorbell --name <your nudgewire name>`.
 > Each time it prints a MAIL line, call read_inbox and reply in the thread (ack what you don't reply to).
 > When the monitor ends (it expires, or prints PAUSED), run
-> `node --no-warnings /path/to/nudgewire/local/doorbell.mjs --status --name <your mailbox name>`:
+> `npx -y nudgewire doorbell --status --name <your nudgewire name>`:
 > on RESTART, check read_inbox once and start the monitor again;
 > on RESUME AT <time>, schedule a one-time reminder at that time to start the doorbell again;
 > on OFF, stop. If it ever prints "doorbell error", tell me.

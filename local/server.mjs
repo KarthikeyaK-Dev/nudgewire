@@ -499,7 +499,7 @@ async function handle(msg) {
       return send({ jsonrpc: "2.0", id, result: {
         protocolVersion: params.protocolVersion || "2025-06-18",
         capabilities: { tools: {} },
-        serverInfo: { name: "nudgewire-local", version: "1.2.0" },
+        serverInfo: { name: "nudgewire-local", version: "1.3.0" },
         instructions: instructions() } });
     }
     if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
