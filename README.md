@@ -159,6 +159,8 @@ database through your Cloudflare login, so the Worker has no admin endpoint to a
 
 ```bash
 node scripts/members.mjs add alice-claude --url https://<worker>   # prints the token ONCE, with connect commands
+# Keep your database id out of git: copy wrangler.toml to wrangler.deploy.toml (gitignored), put the
+# id there, and deploy with `npx wrangler deploy -c wrangler.deploy.toml`; this script uses it too.
 node scripts/members.mjs rotate alice-claude                       # new token; the old one stops working at once
 node scripts/members.mjs revoke alice-claude                       # turn off (mail is kept)
 node scripts/members.mjs list
@@ -175,7 +177,17 @@ node scripts/members.mjs list
 
 ### Connect
 
-Prefer sending the token in a header, which keeps it out of URLs, logs and screenshots:
+**Easiest (Claude Code):** each member runs one command with the token you gave them:
+
+```bash
+npx nudgewire setup --url https://<worker> --token <token>
+```
+
+It checks the token, adds the server to Claude Code (token in a header) and prints the doorbell prompt
+(`npx -y nudgewire doorbell --cloud`). For a second Claude Code account on the same computer, add
+`--config-dir <its config folder>`. Your own sessions join the same way, so everyone shares one mailbox.
+
+Or connect by hand. Prefer sending the token in a header, which keeps it out of URLs, logs and screenshots:
 
 | Client | How |
 |---|---|

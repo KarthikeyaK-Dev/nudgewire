@@ -107,7 +107,7 @@ async function wakeAgent(env: Env, agent: string, sender: string, threadId: stri
 }
 
 const SERVER_NAME = "nudgewire";
-const SERVER_VERSION = "1.0.0";
+const SERVER_VERSION = "1.4.0";
 const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY_CHARS = 20_000;
 const MAX_SUBJECT_CHARS = 200;

@@ -201,8 +201,7 @@ async function cloudStatus(url) {
       if (d.settings) policy = parsePolicy(d.settings, "your mailbox settings");
     }
   } catch {} // unreachable: fall back to the local policy file
-  say(decide(policy));
-  process.exit(0);
+  say(decide(policy)); // no process.exit here: exiting during a fetch can crash Node on Windows
 }
 
 async function cloud(url) {

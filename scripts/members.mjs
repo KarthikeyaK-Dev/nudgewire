@@ -17,8 +17,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,23 +30,21 @@ const DB = opt("db") || "nudgewire";
 const where = flag("local") ? "--local" : "--remote";
 // A personal deploy config (gitignored) keeps your database id out of the repo.
 const cfgFile = opt("config") || (existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.deploy.toml")) ? "wrangler.deploy.toml" : null);
-const cfg = cfgFile ? ` -c "${cfgFile}"` : "";
+const cfg = cfgFile && !flag("local") ? ` -c "${cfgFile}"` : "";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function die(msg) { console.error(msg); process.exit(1); }
 
 function sql(statement) {
-  // Statements go through a temp file, so nothing is pasted into a shell command line.
-  const dir = mkdtempSync(join(tmpdir(), "nudgewire-members-"));
-  const file = join(dir, "q.sql");
-  writeFileSync(file, statement);
+  // --command, because with --file the remote database answers with a summary, not rows.
+  // Every value in these statements is a validated name, a hex hash or a timestamp,
+  // and none contains a double quote, so the shell line is safe.
+  if (statement.includes('"')) die("internal error: unexpected quote in statement");
   try {
-    const out = execSync(`npx wrangler d1 execute ${DB} ${where}${cfg} --json --file "${file}"`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const out = execSync(`npx wrangler d1 execute ${DB} ${where}${cfg} --json --command "${statement}"`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return JSON.parse(out.slice(out.indexOf("[")))[0]?.results ?? [];
   } catch (e) {
     die(`wrangler failed: ${(e.stderr || e.message).toString().trim().split("\n").slice(-3).join("\n")}`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 }
 
