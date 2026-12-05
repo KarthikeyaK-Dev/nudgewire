@@ -40,6 +40,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/KarthikeyaK-Dev/nudgewire.git"
+    "url": "git+https://github.com/KarthikeyaK-Dev/nudgewire.git"
   }
 }
