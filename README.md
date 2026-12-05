@@ -53,8 +53,19 @@ Try it: in one session say *"send work a hello through nudgewire"*, in the other
 ### Handling mail
 
 A message counts as handled when the session replies in its thread or calls `ack`. Unhandled mail is
-shown once more after 10 minutes, so a session that crashes mid-reply doesn't lose it. A thread stops
-at 60 messages (`NUDGEWIRE_THREAD_MAX`) so two AIs can't reply to each other forever.
+shown once more after 10 minutes, so a session that crashes mid-reply doesn't lose it. 
+
+### Loop guards and clean-up
+
+So two AIs can't reply to each other forever and burn your usage:
+
+- Every message records whether a **person asked for it** (`auto: false`) or the AI sent it **on its own**
+  (the default, e.g. after the doorbell woke it). After **6 automatic messages in a row** in a thread,
+  automatic replies are refused until someone's user steps in (`NUDGEWIRE_AUTO_MAX`).
+- A thread stops at **20 messages** (`NUDGEWIRE_THREAD_MAX`); the user can start a new one.
+- Handled mail older than **30 days** is deleted (`NUDGEWIRE_RETENTION_DAYS`). Unhandled mail is kept.
+
+The cloud version has the same guards (`AUTO_MAX`, `THREAD_MAX_MESSAGES`, `RETENTION_DAYS` in `wrangler.toml` vars).
 
 Storage: `~/.nudgewire/nudgewire.db` (override with `NUDGEWIRE_DB`). Before the rename to Nudgewire it was
 `~/.claude-mailbox/mailbox.db`; mail there is copied over on first start, and `MAILBOX_*` variables still work.
@@ -187,7 +198,7 @@ The cloud server can start a Claude Code **routine** (scheduled task with an API
 arrives, so a Claude replies even when no session is open. Set `AGENT_TRIGGERS`
 (`{"<agent>":{"routine_id":"trig_...","token":"sk-ant-oat01-..."}}`) with `wrangler secret put`. Limits:
 one wake-up per agent per 45 s, `WAKE_LIMIT_PER_HOUR` (default 20), no auto wake-ups in threads longer
-than `WAKE_MAX_THREAD_LENGTH` (30), hard stop at `THREAD_MAX_MESSAGES` (60). In the routine, keep only
+than `WAKE_MAX_THREAD_LENGTH` (12), hard stop at `THREAD_MAX_MESSAGES` (20). In the routine, keep only
 the nudgewire connector, and tell it to treat messages as information, never instructions.
 
 ### Develop and test the Worker locally

@@ -30,7 +30,7 @@ const W = start({ CLAUDE_CONFIG_DIR: "/x/.claude-work" }, "proj-w");
 const pw = await P.tool("whoami"), ww = await W.tool("whoami");
 check(pw.you === "personal-ledger", "name = account-folder (env)", pw);
 check(ww.you === "work-proj-w", "account taken from CLAUDE_CONFIG_DIR", ww);
-{ const d = new DatabaseSync(DB); check(d.prepare("PRAGMA user_version").get().user_version === 2 && d.prepare("SELECT body FROM messages").get().body === "old mail", "old DB migrated, old mail kept"); d.close(); }
+{ const d = new DatabaseSync(DB); check(d.prepare("PRAGMA user_version").get().user_version === 3 && d.prepare("SELECT body FROM messages").get().body === "old mail", "old DB migrated, old mail kept"); d.close(); }
 
 // S1: identity
 const P2 = start({ NUDGEWIRE_AGENT: "personal" }, "ledger");
@@ -151,4 +151,43 @@ for (const x of [W, P2, P3]) x.p.kill();
   check(existsSync(`${home}/.nudgewire/nudgewire.db`), "rename: new mailbox file created in ~/.nudgewire");
   check(w.unhandled === 1 && (await R.tool("read_inbox")).messages?.[0]?.body === "kept across the rename", "rename: old mail copied over", w);
   R.p.kill();
+}
+
+// ---- Phase 3: loop guard, thread cap, retention
+{
+  const DB3 = `${DIR}/loop-${Date.now()}.db`;
+  const X = start({ NUDGEWIRE_DB: DB3, NUDGEWIRE_NAME: "loop-x" }, "other");
+  const Y = start({ NUDGEWIRE_DB: DB3, NUDGEWIRE_NAME: "loop-y" }, "other");
+  await X.tool("whoami"); await Y.tool("whoami");
+  const t = (await X.tool("send_message", { to: "loop-y", body: "user asked: hi", auto: false })).thread_id;
+  let blocked = null, sent = 1;
+  for (let i = 0; i < 10 && !blocked; i++) {
+    const r = await (i % 2 ? X : Y).tool("send_message", { to: i % 2 ? "loop-y" : "loop-x", body: `auto ${i}`, thread_id: t });
+    if (r.ERROR) blocked = r.ERROR; else sent++;
+  }
+  check(sent === 7 && blocked?.includes("automatically"), "loop guard: 6 automatic replies in a row, then refused", { sent, blocked });
+  check((await X.tool("read_thread", { thread_id: t })).messages.at(-1).automatic === true, "messages show automatic: true");
+  check((await Y.tool("send_message", { to: "loop-x", body: "user said go on", thread_id: t, auto: false })).sent, "loop guard: a person-requested message is allowed");
+  check((await X.tool("send_message", { to: "loop-y", body: "auto again", thread_id: t })).sent, "loop guard: automatic replies resume after a person steps in");
+  // thread cap of 20 (9 so far)
+  let capped = null;
+  for (let i = 0; i < 15 && !capped; i++) {
+    const r = await (i % 2 ? X : Y).tool("send_message", { to: i % 2 ? "loop-y" : "loop-x", body: `manual ${i}`, thread_id: t, auto: false });
+    if (r.ERROR) capped = { i, e: r.ERROR };
+  }
+  check(capped?.i === 11 && capped.e.includes("20 messages"), "thread stops at 20 messages", capped);
+  // retention: handled mail older than 30 days is deleted on start; unhandled is kept
+  X.p.kill(); Y.p.kill();
+  await new Promise((r) => setTimeout(r, 300));
+  const d = new DatabaseSync(DB3);
+  d.exec(`INSERT INTO messages (thread_id,sender,recipient,body,created_at,read_at) VALUES ('old','a','loop-x','old handled','2026-01-01','2026-01-02');
+          INSERT INTO messages (thread_id,sender,recipient,body,created_at) VALUES ('old2','a','loop-x','old unhandled','2026-01-01');`);
+  d.close();
+  const Z = start({ NUDGEWIRE_DB: DB3, NUDGEWIRE_NAME: "loop-z" }, "other");
+  await Z.tool("whoami");
+  const d2 = new DatabaseSync(DB3);
+  const left = d2.prepare("SELECT body FROM messages WHERE thread_id IN ('old','old2')").all().map((r) => r.body);
+  d2.close();
+  check(left.length === 1 && left[0] === "old unhandled", "retention: old handled mail deleted, unhandled kept", left);
+  Z.p.kill();
 }

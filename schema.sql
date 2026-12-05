@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at  TEXT    NOT NULL,
   read_at     TEXT,          -- set once handled (reply in thread, ack, or second hand-out)
   delivered_at TEXT,         -- last time it was handed out
-  deliveries  INTEGER NOT NULL DEFAULT 0
+  deliveries  INTEGER NOT NULL DEFAULT 0,
+  auto        INTEGER NOT NULL DEFAULT 0  -- 1 = sent by the AI on its own, 0 = a person asked
 );
 
 CREATE INDEX IF NOT EXISTS idx_inbox  ON messages (recipient, read_at, id);

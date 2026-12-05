@@ -71,6 +71,18 @@ check((await tool(tc, "whoami")).HTTP === 401, "revoke: token stops working at o
 check(!(await tool(ta2, "whoami")).other_agents.includes(C), "revoke: no longer listed");
 check(members("list").includes(`${C}`) && members("list").match(new RegExp(`${C}\\s+revoked`)), "list: shows revoked state");
 
+// loop guard: 6 automatic messages in a row, then a person must step in
+{
+  const t = (await tool(ta2, "send_message", { to: B, body: "user asked", auto: false })).thread_id;
+  let sent = 1, err = null;
+  for (let i = 0; i < 8 && !err; i++) {
+    const r = await tool(i % 2 ? ta2 : tb, "send_message", { to: i % 2 ? B : A, body: "auto " + i, thread_id: t });
+    if (r.ERROR) err = r.ERROR; else sent++;
+  }
+  check(sent === 7 && err?.includes("automatically"), "cloud loop guard: refused after 6 automatic", { sent, err });
+  check((await tool(tb, "send_message", { to: A, body: "user ok", thread_id: t, auto: false })).sent, "cloud loop guard: person-requested allowed");
+}
+
 // rate limit: 20 wrong tokens from one address, then even a good token is refused for a while
 for (let i = 0; i < 20; i++) await tool("wrong-token-xxxxxxxxxx-" + i, "whoami");
 check((await tool(ta2, "whoami")).HTTP === 429, "rate limit: address blocked after 20 wrong tokens");
