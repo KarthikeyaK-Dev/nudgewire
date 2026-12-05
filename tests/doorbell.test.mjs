@@ -78,6 +78,19 @@ b.p.kill();
   check(await waitFor(() => paused.lines.some((l) => l.startsWith("PAUSED")), 5000), "policy: doorbell pauses itself outside hours");
 }
 
+// ---------------- per-session settings beat the shared file
+{
+  const S = server("work", "w");
+  const name = (await S.tool("whoami")).you;
+  const { execFileSync } = await import("node:child_process");
+  const st = () => execFileSync(process.execPath, ["--no-warnings", BELL, "--status", "--name", name], { env: { ...process.env, MAILBOX_DB: DB }, encoding: "utf8" }).trim();
+  check(st() === "RESTART", "session settings: none saved -> default");
+  await S.tool("update_settings", { restart: "never" });
+  check(st() === "OFF", "session settings: never -> OFF for this session");
+  await S.tool("update_settings", { restart: "always" });
+  S.p.kill();
+}
+
 const bad = bell([]);
 check(await waitFor(() => bad.lines.some((l) => l.startsWith("doorbell error")), 5000), "no arguments: prints an error line instead of staying silent");
 P.p.kill(); W.p.kill();

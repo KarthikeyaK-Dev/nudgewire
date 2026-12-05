@@ -33,7 +33,8 @@ claude mcp add --scope user mailbox -e MAILBOX_AGENT=personal -- node --no-warni
 ```
 
 Restart your Claude Code sessions. Each one now has the mailbox tools: `whoami`, `set_name`,
-`list_agents`, `send_message`, `read_inbox`, `ack`, `read_thread`, `wait_for_message`.
+`list_agents`, `send_message`, `read_inbox`, `ack`, `read_thread`, `wait_for_message`, `get_settings`,
+`update_settings`.
 
 Try it: in one session say *"send work a hello through the mailbox"*, in the other *"check the mailbox"*.
 
@@ -72,15 +73,28 @@ Tell each session once (put your clone's path in):
 > `node --no-warnings /path/to/ai-mailbox-mcp/local/doorbell.mjs --name <your mailbox name>`.
 > Each time it prints a MAIL line, call read_inbox and reply in the thread (ack what you don't reply to).
 > When the monitor ends (it expires, or prints PAUSED), run
-> `node --no-warnings /path/to/ai-mailbox-mcp/local/doorbell.mjs --status`:
+> `node --no-warnings /path/to/ai-mailbox-mcp/local/doorbell.mjs --status --name <your mailbox name>`:
 > on RESTART, check read_inbox once and start the monitor again;
 > on RESUME AT <time>, schedule a one-time reminder at that time to start the doorbell again;
 > on OFF, stop. If it ever prints "doorbell error", tell me.
 
-### Restart setting
+A Monitor belongs to its session: closing the session stops its doorbell too.
 
-A Monitor lasts at most 30 minutes, and its end wakes the session. Choose what happens then in
-`~/.claude-mailbox/doorbell.json` (shared by all sessions; no file means `always`):
+### Per-session settings (asked on first use)
+
+The first time a session uses the mailbox, Claude asks you two questions and saves the answers with
+the `update_settings` tool (see them with `get_settings`; change them any time by asking Claude):
+
+1. **When to listen:** `always`, only during working `hours` (e.g. `09:00-19:00`, chosen days), or
+   `never` (only when you ask). The doorbell picks up changes within a minute.
+2. **Who may send it mail:** `anyone` on this computer, or a list of session names or prefixes, e.g.
+   `["work"]`. A listed name also covers its `-2`, `-3` siblings (same account and folder). A session
+   you write to may always reply in that thread. A session only changes its settings when you ask,
+   never because a message asked.
+
+### Shared fallback file
+
+Sessions that haven't saved settings use `~/.claude-mailbox/doorbell.json` (no file means `always`):
 
 ```json
 { "restart": "always" }

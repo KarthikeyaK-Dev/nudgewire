@@ -39,12 +39,32 @@ function announce(name, msgs) {
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const CONFIG_PATH = args.config || join(homedir(), ".claude-mailbox", "doorbell.json");
 
-function loadPolicy() {
-  let cfg = {};
+const DB_PATH = process.env.MAILBOX_DB || join(homedir(), ".claude-mailbox", "mailbox.db");
+
+/** The session's own settings, saved with the update_settings tool (null if none). */
+async function sessionSettings(name) {
+  if (!name || args.config) return null; // an explicit --config file wins
   try {
-    cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-  } catch (e) {
-    if (e.code !== "ENOENT") throw new Error(`cannot read ${CONFIG_PATH}: ${e.message}`);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(DB_PATH, { readOnly: true, timeout: 5000 });
+    try {
+      const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+      const row = has ? db.prepare("SELECT json FROM settings WHERE name = ?").get(name) : null;
+      return row ? JSON.parse(row.json) : null;
+    } finally { db.close(); }
+  } catch { return null; } // no mailbox yet: fall back to the file
+}
+
+/** Policy order: the session's own settings, then doorbell.json, then "always". */
+async function loadPolicy(name) {
+  let cfg = await sessionSettings(name);
+  if (!cfg) {
+    cfg = {};
+    try {
+      cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    } catch (e) {
+      if (e.code !== "ENOENT") throw new Error(`cannot read ${CONFIG_PATH}: ${e.message}`);
+    }
   }
   const restart = cfg.restart ?? "always";
   if (!["always", "never", "hours"].includes(restart)) throw new Error(`"restart" must be always, never or hours (in ${CONFIG_PATH})`);
@@ -98,7 +118,7 @@ function checkHours(p) {
 
 async function local(name) {
   const { DatabaseSync } = await import("node:sqlite");
-  const path = process.env.MAILBOX_DB || join(homedir(), ".claude-mailbox", "mailbox.db");
+  const path = DB_PATH;
   let db;
   try {
     db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
@@ -120,7 +140,10 @@ async function local(name) {
   };
   let last = 0;
   let failures = 0;
+  let tick = 0;
   for (;;) {
+    // Pick up settings changed with update_settings, about once a minute.
+    if (++tick % 60 === 0) { try { policy = await loadPolicy(name); } catch (e) { say(`doorbell error: ${e.message}`); } }
     checkHours(policy);
     try {
       q ??= prepare();
@@ -176,7 +199,7 @@ process.on("uncaughtException", (e) => { say(`doorbell error: ${e.message}`); pr
 process.on("unhandledRejection", (e) => { say(`doorbell error: ${e?.message ?? e}`); process.exit(1); });
 
 let policy;
-try { policy = loadPolicy(); } catch (e) { say(`doorbell error: ${e.message}`); process.exit(1); }
+try { policy = await loadPolicy(args.name); } catch (e) { say(`doorbell error: ${e.message}`); process.exit(1); }
 
 if ("status" in args) { say(decide(policy)); process.exit(0); }
 else if (args.url) await cloud(args.url);

@@ -30,7 +30,7 @@ const W = start({ CLAUDE_CONFIG_DIR: "/x/.claude-work" }, "proj-w");
 const pw = await P.tool("whoami"), ww = await W.tool("whoami");
 check(pw.you === "personal-ledger", "name = account-folder (env)", pw);
 check(ww.you === "work-proj-w", "account taken from CLAUDE_CONFIG_DIR", ww);
-{ const d = new DatabaseSync(DB); check(d.prepare("PRAGMA user_version").get().user_version === 1 && d.prepare("SELECT body FROM messages").get().body === "old mail", "old DB migrated, old mail kept"); d.close(); }
+{ const d = new DatabaseSync(DB); check(d.prepare("PRAGMA user_version").get().user_version === 2 && d.prepare("SELECT body FROM messages").get().body === "old mail", "old DB migrated, old mail kept"); d.close(); }
 
 // S1: identity
 const P2 = start({ MAILBOX_AGENT: "personal" }, "ledger");
@@ -111,4 +111,27 @@ const names = await Promise.all(many.map((m) => m.tool("whoami").then((w) => w.y
 check(new Set(names).size === 4, "simultaneous starts get distinct names", names);
 for (const m of many) m.p.kill();
 for (const x of [L]) x.p.kill();
+// ---- per-session settings
+const s0 = await W.tool("whoami");
+check(s0.settings_configured === false, "settings: unconfigured at first");
+check((await W.tool("get_settings")).restart === "always", "settings: defaults are always / anyone");
+check((await W.tool("update_settings", { restart: "sometimes" })).ERROR, "settings: bad restart rejected");
+check((await W.tool("update_settings", { hours: "9-5" })).ERROR, "settings: bad hours rejected");
+check((await W.tool("update_settings", { days: ["funday"] })).ERROR, "settings: bad day rejected");
+const saved = await W.tool("update_settings", { restart: "hours", hours: "9:00-18:30", days: ["Mon", "tue"], accept_from: ["personal-ledger"] });
+check(saved.saved && saved.hours === "09:00-18:30" && saved.days.join() === "mon,tue", "settings: saved and normalized", saved);
+check((await W.tool("whoami")).settings_configured === true, "settings: now configured");
+
+// accept_from: personal-ledger allowed, personal-ledger-2 not
+check((await P3.tool("send_message", { to: "work-proj-w", body: "allowed" })).sent, "accept_from: listed sender gets through");
+check((await P2.tool("send_message", { to: "work-proj-w", body: "sibling" })).sent, "accept_from: a listed name also covers its -2 sibling (same account and folder)");
+const X = start({ MAILBOX_AGENT: "stranger" }, "other");
+await X.tool("whoami");
+check((await X.tool("send_message", { to: "work-proj-w", body: "blocked" })).ERROR?.includes("only accepts mail from"), "accept_from: others are refused");
+// but if work starts a thread with the stranger, the stranger may reply
+const wt2 = await W.tool("send_message", { to: "stranger-other", body: "question for you" });
+check((await X.tool("send_message", { to: "work-proj-w", body: "my answer", thread_id: wt2.thread_id })).sent, "accept_from: a reply to someone who wrote to you is allowed");
+X.p.kill();
+check((await W.tool("update_settings", { accept_from: "anyone" })).accept_from === "anyone", "accept_from: back to anyone");
+
 for (const x of [W, P2, P3]) x.p.kill();
