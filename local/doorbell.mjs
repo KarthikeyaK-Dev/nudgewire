@@ -57,23 +57,26 @@ async function sessionSettings(name) {
 
 /** Policy order: the session's own settings, then doorbell.json, then "always". */
 async function loadPolicy(name) {
-  let cfg = await sessionSettings(name);
-  if (!cfg) {
-    cfg = {};
-    try {
-      cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-    } catch (e) {
-      if (e.code !== "ENOENT") throw new Error(`cannot read ${CONFIG_PATH}: ${e.message}`);
-    }
+  const own = await sessionSettings(name);
+  if (own) return parsePolicy(own, "your mailbox settings");
+  let cfg = {};
+  try {
+    cfg = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw new Error(`cannot read ${CONFIG_PATH}: ${e.message}`);
   }
+  return parsePolicy(cfg, CONFIG_PATH);
+}
+
+function parsePolicy(cfg, source) {
   const restart = cfg.restart ?? "always";
-  if (!["always", "never", "hours"].includes(restart)) throw new Error(`"restart" must be always, never or hours (in ${CONFIG_PATH})`);
+  if (!["always", "never", "hours"].includes(restart)) throw new Error(`"restart" must be always, never or hours (in ${source})`);
   const hm = String(cfg.hours ?? "09:00-19:00").match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
-  if (!hm) throw new Error(`"hours" must look like 09:00-19:00 (in ${CONFIG_PATH})`);
+  if (!hm) throw new Error(`"hours" must look like 09:00-19:00 (in ${source})`);
   const start = +hm[1] * 60 + +hm[2];
   const end = +hm[3] * 60 + +hm[4];
   const days = (cfg.days ?? ["mon", "tue", "wed", "thu", "fri"]).map((d) => DAYS.indexOf(String(d).slice(0, 3).toLowerCase()));
-  if (days.some((d) => d < 0)) throw new Error(`"days" must be names like mon, tue (in ${CONFIG_PATH})`);
+  if (days.some((d) => d < 0)) throw new Error(`"days" must be names like mon, tue (in ${source})`);
   return { restart, start, end, days };
 }
 
@@ -163,25 +166,36 @@ async function local(name) {
 }
 
 async function cloud(url) {
-  const m = url.match(/^(https?:\/\/[^/]+)\/mcp\/([^/?#]+)/);
-  if (!m) {
-    say("doorbell error: --url must look like https://<worker>/mcp/<token>");
+  // Token from an environment variable (preferred: it stays out of URLs and
+  // process lists), or the older https://<worker>/mcp/<token> form.
+  const origin = url.match(/^(https?:\/\/[^/]+)/)?.[1];
+  const inPath = url.match(/^https?:\/\/[^/]+\/mcp\/([^/?#]+)/)?.[1];
+  const token = args["token-env"] ? process.env[args["token-env"]] : inPath ? decodeURIComponent(inPath) : undefined;
+  if (!origin || !token) {
+    say("doorbell error: use --url https://<worker> --token-env <VAR holding your token>, or --url https://<worker>/mcp/<token>");
     process.exit(1);
   }
-  const bell = `${m[1]}/doorbell/${m[2]}`;
+  const bell = `${origin}/doorbell`;
+  const headers = { authorization: `Bearer ${token}` };
   let last = 0;
   let failures = 0;
   for (;;) {
     checkHours(policy);
     try {
       // The server holds this request open until mail arrives or ~25 s pass.
-      const res = await fetch(`${bell}?after=${last}`, { signal: AbortSignal.timeout(40_000) });
+      const res = await fetch(`${bell}?after=${last}`, { headers, signal: AbortSignal.timeout(40_000) });
       if (res.status === 401) {
-        say("doorbell error: the mailbox rejected this URL's token");
+        say("doorbell error: the mailbox rejected this token (wrong, rotated or revoked)");
+        process.exit(1);
+      }
+      if (res.status === 429) {
+        say("doorbell error: too many failed sign-ins from this address; the mailbox is refusing for a while");
         process.exit(1);
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      // The member's own settings (saved with update_settings) decide when to listen.
+      if (data.settings && !args.config) policy = parsePolicy(data.settings, "your mailbox settings");
       if (data.messages?.length) {
         last = Math.max(last, ...data.messages.map((x) => x.id));
         announce(data.you, data.messages);

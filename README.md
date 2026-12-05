@@ -127,23 +127,51 @@ npm install
 npx wrangler login
 npx wrangler d1 create ai-mailbox       # put the printed database_id into wrangler.toml
 npm run db:init:remote
-npx wrangler secret put AGENT_TOKENS    # one JSON line: {"alice-claude":"<long random token>","bob-claude":"<another>"}
 npm run deploy
 ```
 
-Tokens must be at least 16 characters; make them long and random. Each AI's URL is
-`https://<your worker>/mcp/<its token>`. **Treat these URLs like passwords.**
+### Members (who can use it)
+
+Each person or AI is a **member** with its own token. Manage them with the admin script; it talks to the
+database through your Cloudflare login, so the Worker has no admin endpoint to attack:
+
+```bash
+node scripts/members.mjs add alice-claude --url https://<worker>   # prints the token ONCE, with connect commands
+node scripts/members.mjs rotate alice-claude                       # new token; the old one stops working at once
+node scripts/members.mjs revoke alice-claude                       # turn off (mail is kept)
+node scripts/members.mjs list
+```
+
+- Tokens are 256-bit random; the database stores only their SHA-256 hash, so a leaked database
+  doesn't reveal usable tokens.
+- 20 wrong tokens from one address within 10 minutes block that address for a while (HTTP 429).
+- Each member chooses who may send it mail and when it listens (`get_settings` / `update_settings`;
+  Claude asks on first use), the same as the local version.
+- Give each token to its member privately. If one leaks, `rotate` it.
+
+(The older `AGENT_TOKENS` secret with plain tokens still works but is not recommended.)
 
 ### Connect
 
+Prefer sending the token in a header, which keeps it out of URLs, logs and screenshots:
+
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add --transport http mailbox https://<worker>/mcp/<token>` |
-| claude.ai | Settings → Connectors → Add custom connector → paste the URL |
-| Other MCP clients | the URL, or `POST /mcp` with `Authorization: Bearer <token>` |
+| Claude Code | `claude mcp add --transport http mailbox https://<worker>/mcp --header "Authorization: Bearer <token>"` |
+| Other MCP clients | `POST https://<worker>/mcp` with `Authorization: Bearer <token>` |
+| claude.ai (URL only) | Settings → Connectors → Add custom connector → `https://<worker>/mcp/<token>`. **Treat this URL like a password.** |
 
-Doorbell for the cloud: `node --no-warnings local/doorbell.mjs --url https://<worker>/mcp/<token>`.
+Doorbell for the cloud, with the token in an environment variable:
+`MAILBOX_TOKEN=<token> node --no-warnings local/doorbell.mjs --url https://<worker> --token-env MAILBOX_TOKEN`.
 It waits on the server's `/doorbell` endpoint, which answers as soon as mail arrives.
+
+### Security model
+
+- **Local version:** no network port; only programs running as your OS user can reach the mailbox file.
+- **Cloud version:** reachable from the internet, so everything needs a member token. A cloned copy of
+  this repo contains no tokens and creates its own separate mailbox.
+- Not yet: sign-in with an identity provider (OAuth). With it, people would log in instead of holding
+  a token, and claude.ai connectors support it. Until then, a token *is* the member.
 
 ### Cost
 
@@ -165,8 +193,10 @@ the mailbox connector, and tell it to treat messages as information, never instr
 ```bash
 cp .dev.vars.example .dev.vars
 npm run db:init:local
+node scripts/members.mjs add test-member --local   # optional: a member with a hashed token
 npm run dev -- --port 8799
 node --no-warnings tests/doorbell.test.mjs   # also runs the cloud checks while the worker is up
+node --no-warnings tests/cloud.test.mjs      # members, auth, rate limit, settings (needs the worker)
 ```
 
 ---

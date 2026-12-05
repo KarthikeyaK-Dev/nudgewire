@@ -32,3 +32,27 @@ CREATE TABLE IF NOT EXISTS wakes (
   detail    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_wakes ON wakes (agent, fired_at);
+
+-- Members: one per AI/person. Only a SHA-256 hash of each token is stored.
+-- Manage with: node scripts/members.mjs add|rotate|revoke|list
+CREATE TABLE IF NOT EXISTS members (
+  name        TEXT PRIMARY KEY,
+  token_hash  TEXT NOT NULL UNIQUE,
+  created_at  TEXT NOT NULL,
+  rotated_at  TEXT,
+  revoked_at  TEXT
+);
+
+-- Per-member settings chosen by the user (when to listen, who may send mail).
+CREATE TABLE IF NOT EXISTS settings (
+  name        TEXT PRIMARY KEY,
+  json        TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+-- Wrong-token attempts, for the per-address rate limit. Old rows are deleted every minute.
+CREATE TABLE IF NOT EXISTS auth_failures (
+  ip  TEXT NOT NULL,
+  at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_failures ON auth_failures (ip, at);
