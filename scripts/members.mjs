@@ -17,7 +17,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,10 +25,13 @@ import { fileURLToPath } from "node:url";
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-const positional = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.match(/^--(url|db)$/));
+const positional = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.match(/^--(url|db|config)$/));
 const [cmd, rawName] = positional;
 const DB = opt("db") || "nudgewire";
 const where = flag("local") ? "--local" : "--remote";
+// A personal deploy config (gitignored) keeps your database id out of the repo.
+const cfgFile = opt("config") || (existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.deploy.toml")) ? "wrangler.deploy.toml" : null);
+const cfg = cfgFile ? ` -c "${cfgFile}"` : "";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function die(msg) { console.error(msg); process.exit(1); }
@@ -39,7 +42,7 @@ function sql(statement) {
   const file = join(dir, "q.sql");
   writeFileSync(file, statement);
   try {
-    const out = execSync(`npx wrangler d1 execute ${DB} ${where} --json --file "${file}"`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const out = execSync(`npx wrangler d1 execute ${DB} ${where}${cfg} --json --file "${file}"`, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return JSON.parse(out.slice(out.indexOf("[")))[0]?.results ?? [];
   } catch (e) {
     die(`wrangler failed: ${(e.stderr || e.message).toString().trim().split("\n").slice(-3).join("\n")}`);

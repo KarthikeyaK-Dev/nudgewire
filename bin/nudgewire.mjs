@@ -5,15 +5,16 @@
  *   npx nudgewire setup                      add Nudgewire to Claude Code (user scope)
  *   npx nudgewire setup --agent work         ...naming this account's sessions work-<folder>
  *   npx nudgewire setup --config-dir ~/.claude-work   ...for a second Claude Code account
+ *   npx nudgewire setup --url https://<server> --token <token>   join a cloud mailbox instead
  *   npx nudgewire remove [--config-dir ...]  take it out of Claude Code again
  *   npx nudgewire status                     mailbox file, sessions, unhandled mail
  *   npx nudgewire doorbell --name <name>     the doorbell (see README)
  *   npx nudgewire server                     the MCP server itself (Claude Code runs this)
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // node:sqlite prints an "experimental" warning on some Node versions; it is only noise here.
@@ -59,7 +60,64 @@ function claude(args, configDir) {
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
-function setup() {
+/** Where setup --url keeps a cloud server's address and token for the doorbell (one file per account). */
+const cloudFile = (configDir) => join(homedir(), ".nudgewire", `cloud-${basename(configDir || ".claude")}.json`);
+
+async function setupCloud() {
+  const url = opt("url").replace(/\/+$/, "").replace(/\/mcp$/, "");
+  const token = opt("token");
+  const local = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url);
+  if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url) && !local) die("--url: the server's address, like https://nudgewire.example.workers.dev");
+  if (!token || token.length < 20 || /\s/.test(token)) die("--token: the token you were given (no spaces).");
+  const configDir = home(opt("config-dir"));
+  if (configDir && !existsSync(configDir)) die(`No such folder: ${configDir}`);
+
+  // Check the token before saving anything.
+  let me;
+  try {
+    const res = await fetch(`${url}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "whoami", arguments: {} } }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status === 401) die("The server rejected this token. Ask for a new one.");
+    if (res.status === 429) die("The server is refusing this address for a while after too many wrong tokens. Try again later.");
+    if (!res.ok) die(`The server answered HTTP ${res.status}. Is the address right?`);
+    me = (await res.json()).result?.structuredContent?.you;
+  } catch (e) {
+    die(`Could not reach ${url}: ${e.message}`);
+  }
+  if (!me) die("That address doesn't look like a Nudgewire server.");
+
+  claude(["mcp", "remove", "nudgewire", "-s", "user"], configDir); // replaces a local or older entry
+  const add = claude(["mcp", "add", "--transport", "http", "--scope", "user", "nudgewire", `${url}/mcp`, "--header", `Authorization: Bearer ${token}`], configDir);
+  if (!add.ok) die(`Could not add Nudgewire to Claude Code:\n${add.out}`);
+  const file = cloudFile(configDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ url, token, name: me }, null, 2), { mode: 0o600 });
+
+  const bell = viaNpx ? "npx -y nudgewire doorbell" : `node --no-warnings ${fwd(DOORBELL)}`;
+  console.log(`
+Connected to ${url} as "${me}"${configDir ? ` (Claude Code config ${configDir})` : ""}.
+
+Next:
+  1. Restart your Claude Code sessions. They get the nudgewire tools; the first time, Claude
+     asks you when it should listen and who may send it mail.
+  2. Try it: say "who is on nudgewire?" or "send a hello to <name> through nudgewire".
+  3. So a session notices mail without you asking, paste this into it once:
+
+     Set up the nudgewire doorbell: start a Monitor (timeout 30 minutes, description
+     "nudgewire doorbell") running \`${bell} --cloud\`.
+     When it prints a MAIL line, call read_inbox and handle the mail. When the Monitor
+     ends, run \`${bell} --cloud --status\`: if it prints RESTART, start the Monitor again;
+     RESUME AT <time> means schedule a restart then; OFF means stop.
+
+Your token is saved in Claude Code's settings and in ${file}. Keep it private.`);
+}
+
+async function setup() {
+  if (opt("url")) return setupCloud();
   checkNode();
   const agent = opt("agent");
   if (agent !== undefined && !/^[a-z0-9][a-z0-9-]{0,29}$/.test(agent)) die("--agent: lowercase letters, numbers and dashes, like personal or work.");
@@ -97,6 +155,7 @@ Second Claude Code account? Run setup again with --config-dir <its config folder
 
 function remove() {
   const r = claude(["mcp", "remove", "nudgewire", "-s", "user"], home(opt("config-dir")));
+  rmSync(cloudFile(home(opt("config-dir"))), { force: true });
   console.log(r.ok ? "Nudgewire is removed from Claude Code. Your mail stays in ~/.nudgewire until you delete that folder." : r.out);
 }
 
@@ -122,7 +181,7 @@ async function run(file) {
 }
 
 switch (cmd) {
-  case "setup": setup(); break;
+  case "setup": await setup(); break;
   case "remove": remove(); break;
   case "status": await status(); break;
   case "server": checkNode(); await run(SERVER); break;
@@ -131,6 +190,7 @@ switch (cmd) {
     console.log(`Nudgewire: lets your AI sessions message each other.
 
   npx nudgewire setup [--agent <name>] [--config-dir <folder>]   add it to Claude Code
+  npx nudgewire setup --url <server> --token <token>            join a cloud mailbox
   npx nudgewire remove [--config-dir <folder>]                  take it out again
   npx nudgewire status                                          mailbox, sessions, unhandled mail
   npx nudgewire doorbell --name <name>                          wake a session when mail arrives

@@ -427,8 +427,8 @@ async function takeDue(db: D1Database, me: string, limit: number, threadId?: str
  * ~25 s and returns as soon as new, never-shown mail with id > after exists.
  * Used by local/doorbell.mjs under Claude Code's Monitor tool.
  */
-async function doorbell(db: D1Database, me: string, after: number): Promise<Response> {
-  const deadline = Date.now() + 25_000;
+async function doorbell(db: D1Database, me: string, after: number, peek = false): Promise<Response> {
+  const deadline = peek ? 0 : Date.now() + 25_000; // peek: answer at once (doorbell --status)
   const q = db
     .prepare(
       `SELECT id, sender AS "from", subject FROM messages
@@ -778,7 +778,7 @@ export default {
 
     if (bell) {
       if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      return doorbell(env.DB, me, Number(url.searchParams.get("after")) || 0);
+      return doorbell(env.DB, me, Number(url.searchParams.get("after")) || 0, url.searchParams.has("peek"));
     }
 
     // Stateless server: no SSE stream to open and no session to delete.

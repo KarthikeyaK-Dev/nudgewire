@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Doorbell: prints one line each time new mail arrives for a mailbox name,
  * and nothing otherwise. Run it under Claude Code's Monitor tool, so the
@@ -20,7 +20,7 @@
  *   RESTART | RESUME AT <local time> (<ISO time>) | OFF
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { readFileSync } from "node:fs";
 
 const args = Object.fromEntries(
@@ -38,6 +38,8 @@ function announce(name, msgs) {
 // ---------------------------------------------------------------- restart policy
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const CONFIG_PATH = args.config || join(homedir(), ".nudgewire", "doorbell.json");
+// Saved by `nudgewire setup --url`, one file per Claude Code account (config folder).
+const CLOUD_PATH = process.env.NUDGEWIRE_CLOUD || join(homedir(), ".nudgewire", `cloud-${basename(process.env.CLAUDE_CONFIG_DIR || ".claude")}.json`);
 
 const DB_PATH = process.env.NUDGEWIRE_DB || process.env.MAILBOX_DB || join(homedir(), ".nudgewire", "nudgewire.db");
 
@@ -165,16 +167,46 @@ async function local(name) {
   }
 }
 
-async function cloud(url) {
-  // Token from an environment variable (preferred: it stays out of URLs and
-  // process lists), or the older https://<worker>/mcp/<token> form.
-  const origin = url.match(/^(https?:\/\/[^/]+)/)?.[1];
-  const inPath = url.match(/^https?:\/\/[^/]+\/mcp\/([^/?#]+)/)?.[1];
+/**
+ * Server address and token: saved by `nudgewire setup --url` (--cloud), from an
+ * environment variable (--token-env), or the older https://<worker>/mcp/<token> form.
+ */
+function cloudTarget(url) {
+  if ("cloud" in args) {
+    try {
+      const c = JSON.parse(readFileSync(CLOUD_PATH, "utf8"));
+      return { origin: c.url, token: c.token };
+    } catch {
+      say(`doorbell error: no cloud settings in ${CLOUD_PATH}; run: npx nudgewire setup --url <server> --token <token>`);
+      process.exit(1);
+    }
+  }
+  const origin = url?.match(/^(https?:\/\/[^/]+)/)?.[1];
+  const inPath = url?.match(/^https?:\/\/[^/]+\/mcp\/([^/?#]+)/)?.[1];
   const token = args["token-env"] ? process.env[args["token-env"]] : inPath ? decodeURIComponent(inPath) : undefined;
   if (!origin || !token) {
-    say("doorbell error: use --url https://<worker> --token-env <VAR holding your token>, or --url https://<worker>/mcp/<token>");
+    say("doorbell error: use --cloud (after setup --url), --url https://<worker> --token-env <VAR>, or --url https://<worker>/mcp/<token>");
     process.exit(1);
   }
+  return { origin, token };
+}
+
+/** --status for a cloud mailbox: the member's own saved settings decide. */
+async function cloudStatus(url) {
+  const { origin, token } = cloudTarget(url);
+  try {
+    const res = await fetch(`${origin}/doorbell?peek=1`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+    if (res.ok) {
+      const d = await res.json();
+      if (d.settings) policy = parsePolicy(d.settings, "your mailbox settings");
+    }
+  } catch {} // unreachable: fall back to the local policy file
+  say(decide(policy));
+  process.exit(0);
+}
+
+async function cloud(url) {
+  const { origin, token } = cloudTarget(url);
   const bell = `${origin}/doorbell`;
   const headers = { authorization: `Bearer ${token}` };
   let last = 0;
@@ -215,8 +247,9 @@ process.on("unhandledRejection", (e) => { say(`doorbell error: ${e?.message ?? e
 let policy;
 try { policy = await loadPolicy(args.name); } catch (e) { say(`doorbell error: ${e.message}`); process.exit(1); }
 
-if ("status" in args) { say(decide(policy)); process.exit(0); }
-else if (args.url) await cloud(args.url);
+if ("status" in args && (args.url || "cloud" in args)) await cloudStatus(args.url);
+else if ("status" in args) { say(decide(policy)); process.exit(0); }
+else if (args.url || "cloud" in args) await cloud(args.url);
 else if (args.name) await local(args.name);
 else {
   say("doorbell error: pass --name <mailbox name> or --url <cloud mailbox URL>");
