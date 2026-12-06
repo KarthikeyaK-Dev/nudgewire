@@ -8,6 +8,12 @@ database_name = "nudgewire"
 # Replace with the id printed by: npx wrangler d1 create nudgewire
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
+# Optional: sign-in with GitHub (see README). Create with: npx wrangler kv namespace create OAUTH_KV
+# and set the secrets GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
 # AGENT_TOKENS is a secret, not a var. Set it with:
 #   npx wrangler secret put AGENT_TOKENS
 # Value is JSON mapping each AI's name to its own long random token, e.g.

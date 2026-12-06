@@ -3,9 +3,11 @@
  * Manage who can use the cloud mailbox. Talks to the D1 database through
  * wrangler (your Cloudflare login), so the Worker needs no admin endpoint.
  *
- *   node scripts/members.mjs add <name>      create a member, print its token once
- *   node scripts/members.mjs rotate <name>   new token; the old one stops working at once
- *   node scripts/members.mjs revoke <name>   turn the member off (its mail is kept)
+ *   node scripts/members.mjs add <name>                  create a member, print its token once
+ *   node scripts/members.mjs add <name> --github <login> create a member who signs in with GitHub
+ *   node scripts/members.mjs github <name> <login>       let a member sign in with that GitHub account
+ *   node scripts/members.mjs rotate <name>   new token; the old one, and command-line sign-ins, stop working
+ *   node scripts/members.mjs revoke <name>   turn the member off: every token and sign-in (its mail is kept)
  *   node scripts/members.mjs list            show members and their state
  *
  * Options: --local (the `wrangler dev` database instead of the deployed one),
@@ -24,8 +26,8 @@ import { fileURLToPath } from "node:url";
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-const positional = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.match(/^--(url|db|config)$/));
-const [cmd, rawName] = positional;
+const positional = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.match(/^--(url|db|config|github)$/));
+const [cmd, rawName, rawLogin] = positional;
 const DB = opt("db") || "nudgewire";
 const where = flag("local") ? "--local" : "--remote";
 // A personal deploy config (gitignored) keeps your database id out of the repo.
@@ -59,6 +61,20 @@ function name() {
   return n;
 }
 
+/** GitHub usernames: letters, numbers and single dashes, up to 39 characters. */
+function githubLogin(v) {
+  const l = String(v ?? "").trim().replace(/^@/, "").toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/.test(l)) die("That isn't a valid GitHub username.");
+  return l;
+}
+
+function printSignIn(n, login) {
+  const base = opt("url")?.replace(/\/+$/, "") || "https://<your-worker>";
+  console.log(`\n"${n}" signs in with the GitHub account "${login}". Send them:`);
+  console.log(`  Claude Code (with doorbell): npx nudgewire setup --url ${base} --login`);
+  console.log(`  claude.ai or Claude Code's /mcp menu: add ${base}/mcp and sign in with GitHub`);
+}
+
 function printToken(n, token) {
   const url = opt("url")?.replace(/\/+$/, "");
   console.log(`\nToken for "${n}" (shown only now; only its hash is stored):\n\n  ${token}\n`);
@@ -74,9 +90,22 @@ switch (cmd) {
     const n = name();
     const existing = sql(`SELECT name FROM members WHERE name = '${n}'`);
     if (existing.length) die(`"${n}" already exists. Use rotate for a new token, or revoke.`);
+    const login = opt("github") !== undefined ? githubLogin(opt("github")) : null;
+    if (login && sql(`SELECT name FROM members WHERE github = '${login}'`).length) die(`GitHub account "${login}" already belongs to another member.`);
     const token = newToken();
-    sql(`INSERT INTO members (name, token_hash, created_at) VALUES ('${n}', '${hash(token)}', '${now()}')`);
-    printToken(n, token);
+    sql(`INSERT INTO members (name, token_hash, created_at, github) VALUES ('${n}', '${hash(token)}', '${now()}', ${login ? `'${login}'` : "NULL"})`);
+    if (login) printSignIn(n, login); // the token is never shown: they sign in instead
+    else printToken(n, token);
+    break;
+  }
+  case "github": {
+    const n = name();
+    const login = githubLogin(rawLogin);
+    if (!sql(`SELECT name FROM members WHERE name = '${n}'`).length) die(`No member "${n}".`);
+    const other = sql(`SELECT name FROM members WHERE github = '${login}' AND name <> '${n}'`);
+    if (other.length) die(`GitHub account "${login}" already belongs to "${other[0].name}".`);
+    sql(`UPDATE members SET github = '${login}' WHERE name = '${n}'`);
+    printSignIn(n, login);
     break;
   }
   case "rotate": {
@@ -84,7 +113,8 @@ switch (cmd) {
     if (!sql(`SELECT name FROM members WHERE name = '${n}'`).length) die(`No member "${n}".`);
     const token = newToken();
     sql(`UPDATE members SET token_hash = '${hash(token)}', rotated_at = '${now()}', revoked_at = NULL WHERE name = '${n}'`);
-    console.log(`The old token for "${n}" no longer works.`);
+    sql(`DELETE FROM member_tokens WHERE name = '${n}'`);
+    console.log(`The old token for "${n}", and any command-line sign-ins, no longer work.`);
     printToken(n, token);
     break;
   }
@@ -92,18 +122,18 @@ switch (cmd) {
     const n = name();
     if (!sql(`SELECT name FROM members WHERE name = '${n}' AND revoked_at IS NULL`).length) die(`No active member "${n}".`);
     sql(`UPDATE members SET revoked_at = '${now()}' WHERE name = '${n}'`);
-    console.log(`"${n}" is revoked: its token stops working at once. Its mail is kept; rotate gives it a new token.`);
+    console.log(`"${n}" is revoked: its tokens and GitHub sign-ins stop working at once. Its mail is kept; rotate gives it a new token.`);
     break;
   }
   case "list": {
-    const rows = sql("SELECT name, created_at, rotated_at, revoked_at FROM members ORDER BY name");
+    const rows = sql("SELECT name, created_at, rotated_at, revoked_at, github FROM members ORDER BY name");
     if (!rows.length) { console.log("No members yet. Add one with: node scripts/members.mjs add <name>"); break; }
     for (const r of rows) {
       const state = r.revoked_at ? `revoked ${r.revoked_at.slice(0, 10)}` : "active";
-      console.log(`${r.name.padEnd(30)} ${state.padEnd(20)} created ${r.created_at.slice(0, 10)}${r.rotated_at ? `, rotated ${r.rotated_at.slice(0, 10)}` : ""}`);
+      console.log(`${r.name.padEnd(30)} ${state.padEnd(20)} created ${r.created_at.slice(0, 10)}${r.rotated_at ? `, rotated ${r.rotated_at.slice(0, 10)}` : ""}${r.github ? `  github: ${r.github}` : ""}`);
     }
     break;
   }
   default:
-    die("Usage: node scripts/members.mjs add|rotate|revoke|list [name] [--local] [--url https://<worker>] [--db nudgewire]");
+    die("Usage: node scripts/members.mjs add|github|rotate|revoke|list [name] [--github <login>] [--local] [--url https://<worker>] [--db nudgewire]");
 }

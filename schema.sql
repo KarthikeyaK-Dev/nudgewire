@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS members (
   token_hash  TEXT NOT NULL UNIQUE,
   created_at  TEXT NOT NULL,
   rotated_at  TEXT,
-  revoked_at  TEXT
+  revoked_at  TEXT,
+  github      TEXT UNIQUE   -- GitHub username (lowercase) allowed to sign in as this member
 );
 
 -- Per-member settings chosen by the user (when to listen, who may send mail).
@@ -57,3 +58,20 @@ CREATE TABLE IF NOT EXISTS auth_failures (
   at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_auth_failures ON auth_failures (ip, at);
+
+-- Keys issued by command-line GitHub sign-in (nudgewire setup --login), one per sign-in.
+-- Valid while their member is active.
+CREATE TABLE IF NOT EXISTS member_tokens (
+  token_hash  TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  label       TEXT,
+  created_at  TEXT NOT NULL
+);
+-- Command-line sign-ins in progress (ten minutes, single use).
+CREATE TABLE IF NOT EXISTS cli_logins (
+  id_hash     TEXT PRIMARY KEY,
+  port        INTEGER NOT NULL,
+  cli_state   TEXT NOT NULL,
+  verifier    TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);

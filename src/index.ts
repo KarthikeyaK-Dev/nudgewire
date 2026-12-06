@@ -1,15 +1,20 @@
-﻿/**
+/**
  * Nudgewire (cloud): a remote MCP server (Streamable HTTP, stateless, JSON responses)
  * that lets several AI assistants leave messages for each other.
  *
  * Each AI gets its own secret token. The token decides who the caller is, so
  * an AI cannot send mail pretending to be another one.
  *
- *   POST /mcp/<token>                      (for clients that only take a URL: claude.ai, ChatGPT)
- *   POST /mcp  + Authorization: Bearer <t> (for API clients that can send headers)
+ *   POST /mcp  + Authorization: Bearer <t> (member token, or a token from GitHub sign-in)
+ *   POST /mcp/<token>                      (for clients that only take a URL)
+ *   GET  /doorbell                         (long poll for the doorbell, member token)
+ *
+ * With GitHub sign-in configured (OAUTH_KV + GITHUB_CLIENT_ID/SECRET), MCP clients can sign
+ * in instead of holding a token: see src/auth.ts.
  */
+import { oauthConfigured, provider, type AuthEnv } from "./auth";
 
-export interface Env {
+export interface Env extends AuthEnv {
   DB: D1Database;
   AGENT_TOKENS?: string; // legacy plain tokens, JSON {"name":"token"}; prefer members (scripts/members.mjs)
   /**
@@ -290,6 +295,11 @@ async function sha256Hex(s: string): Promise<string> {
  */
 async function authenticate(env: Env, token: string | null): Promise<{ me: string | null; names: Set<string> }> {
   const rows = await env.DB.prepare("SELECT name, token_hash FROM members WHERE revoked_at IS NULL").all<{ name: string; token_hash: string }>();
+  // Extra keys from command-line GitHub sign-ins, valid while their member is active.
+  const extra = token && token.length >= 16
+    ? await env.DB.prepare("SELECT t.name FROM member_tokens t JOIN members m ON m.name = t.name WHERE t.token_hash = ? AND m.revoked_at IS NULL")
+        .bind(await sha256Hex(token)).first<{ name: string }>()
+    : null;
   const legacy = loadLegacyTokens(env);
   const names = new Set<string>([...rows.results.map((r) => r.name), ...legacy.keys()]);
   if (!token || token.length < 16) return { me: null, names };
@@ -298,6 +308,7 @@ async function authenticate(env: Env, token: string | null): Promise<{ me: strin
   // Compare against every entry so timing does not reveal which one matched.
   for (const r of rows.results) if (timingSafeEqual(h, r.token_hash)) me = r.name;
   for (const [name, t] of legacy) if (timingSafeEqual(token, t)) me ??= name;
+  me ??= extra?.name ?? null;
   return { me, names };
 }
 
@@ -740,73 +751,119 @@ async function handleRpc(msg: Json, me: string, agents: Set<string>, env: Env, c
 
 // ---------------------------------------------------------------- HTTP
 
+/** Check a member token, with the per-address limit on wrong tokens. */
+async function tokenGate(req: Request, env: Env, token: string | null): Promise<{ me: string; names: Set<string> } | Response> {
+  const ip = clientIp(req);
+  if (await tooManyFailures(env, ip)) {
+    return json({ error: "Too many failed sign-ins from this address; try again later" }, 429, { "retry-after": "600" });
+  }
+  let auth: { me: string | null; names: Set<string> };
+  try {
+    auth = await authenticate(env, token);
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+  if (!auth.me) {
+    await env.DB.prepare("INSERT INTO auth_failures (ip, at) VALUES (?, ?)").bind(ip, now()).run();
+    return json({ error: "Unauthorized" }, 401);
+  }
+  return { me: auth.me, names: auth.names };
+}
+
+/** The MCP endpoint itself, for a caller already known to be member `me`. */
+async function serveMcp(req: Request, env: Env, ctx: ExecutionContext, me: string): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  // A revoked member is shut out at once, even holding an unexpired sign-in.
+  const active = await env.DB.prepare("SELECT name FROM members WHERE revoked_at IS NULL").all<{ name: string }>();
+  const agents = new Set<string>([...active.results.map((r) => r.name), ...loadLegacyTokens(env).keys()]);
+  if (!agents.has(me)) return json({ error: "Unauthorized" }, 401);
+
+  // Stateless server: no SSE stream to open and no session to delete.
+  if (req.method === "GET" || req.method === "DELETE") {
+    return new Response(null, { status: 405, headers: { allow: "POST", ...CORS } });
+  }
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  let payload: unknown;
+  try {
+    payload = await req.json();
+  } catch {
+    return json(rpcError(null, -32700, "Parse error"), 400);
+  }
+
+  await env.DB.prepare(
+    "INSERT INTO agents (name, last_seen) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen",
+  )
+    .bind(me, now())
+    .run();
+
+  if (Array.isArray(payload)) {
+    const out = (await Promise.all(payload.map((p) => handleRpc(p as Json, me, agents, env, ctx)))).filter((r) => r !== null);
+    return out.length ? json(out) : new Response(null, { status: 202, headers: CORS });
+  }
+
+  const out = await handleRpc(payload as Json, me, agents, env, ctx);
+  return out === null ? new Response(null, { status: 202, headers: CORS }) : json(out);
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
-    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-
     if (url.pathname === "/" || url.pathname === "/health") {
-      return json({ name: SERVER_NAME, version: SERVER_VERSION, ok: true });
-    }
-
-    // Token in the Authorization header (preferred) or in the path (for apps that only take a URL).
-    const bell = url.pathname.match(/^\/doorbell(?:\/([^/]+))?\/?$/);
-    const m = bell ? null : url.pathname.match(/^\/mcp(?:\/([^/]+))?\/?$/);
-    if (!m && !bell) return json({ error: "Not found" }, 404);
-
-    const ip = clientIp(req);
-    if (await tooManyFailures(env, ip)) {
-      return json({ error: "Too many failed sign-ins from this address; try again later" }, 429, { "retry-after": "600" });
+      return json({ name: SERVER_NAME, version: SERVER_VERSION, ok: true, github_sign_in: oauthConfigured(env) });
     }
 
     const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
-    const fromPath = bell ? bell[1] : m![1];
-    const token = bearer ?? (fromPath ? decodeURIComponent(fromPath) : null);
-    let auth: { me: string | null; names: Set<string> };
-    try {
-      auth = await authenticate(env, token);
-    } catch (e) {
-      return json({ error: (e as Error).message }, 500);
-    }
-    const me = auth.me;
-    const agents = auth.names;
-    if (!me) {
-      await env.DB.prepare("INSERT INTO auth_failures (ip, at) VALUES (?, ?)").bind(ip, now()).run();
-      return json({ error: "Unauthorized" }, 401);
-    }
 
+    // Doorbell: member tokens only (header, or the older path form).
+    const bell = url.pathname.match(/^\/doorbell(?:\/([^/]+))?\/?$/);
     if (bell) {
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+      const gate = await tokenGate(req, env, bearer ?? (bell[1] ? decodeURIComponent(bell[1]) : null));
+      if (gate instanceof Response) return gate;
       if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      return doorbell(env.DB, me, Number(url.searchParams.get("after")) || 0, url.searchParams.has("peek"));
+      return doorbell(env.DB, gate.me, Number(url.searchParams.get("after")) || 0, url.searchParams.has("peek"));
     }
 
-    // Stateless server: no SSE stream to open and no session to delete.
-    if (req.method === "GET" || req.method === "DELETE") {
-      return new Response(null, { status: 405, headers: { allow: "POST", ...CORS } });
-    }
-    if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-
-    let payload: unknown;
-    try {
-      payload = await req.json();
-    } catch {
-      return json(rpcError(null, -32700, "Parse error"), 400);
+    // Token in the path, for apps that only take a URL.
+    const inPath = url.pathname.match(/^\/mcp\/([^/]+)\/?$/);
+    if (inPath) {
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+      const gate = await tokenGate(req, env, decodeURIComponent(inPath[1]));
+      return gate instanceof Response ? gate : serveMcp(req, env, ctx, gate.me);
     }
 
-    await env.DB.prepare(
-      "INSERT INTO agents (name, last_seen) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen",
-    )
-      .bind(me, now())
-      .run();
-
-    if (Array.isArray(payload)) {
-      const out = (await Promise.all(payload.map((p) => handleRpc(p as Json, me, agents, env, ctx)))).filter((r) => r !== null);
-      return out.length ? json(out) : new Response(null, { status: 202, headers: CORS });
+    // With GitHub sign-in: the OAuth provider guards /mcp (its own tokens, or member tokens
+    // through resolveExternalToken) and serves discovery, registration, token and sign-in pages.
+    if (oauthConfigured(env)) {
+      if (bearer && (await tooManyFailures(env, clientIp(req)))) {
+        return json({ error: "Too many failed sign-ins from this address; try again later" }, 429, { "retry-after": "600" });
+      }
+      // An unsigned POST to /mcp only gets the sign-in challenge (401). Read its body first,
+      // so the connection isn't reset under a client that is still sending it.
+      if (!bearer && req.method === "POST" && /^\/mcp\/?$/.test(url.pathname)) {
+        await req.arrayBuffer().catch(() => {});
+        req = new Request(req.url, { method: "POST", headers: req.headers });
+      }
+      const p = provider(
+        url.origin,
+        (r, e, c, member) => serveMcp(r, e as Env, c, member),
+        async (r, e, token) => {
+          const gate = await tokenGate(r, e as Env, token);
+          return gate instanceof Response ? null : gate.me;
+        },
+      );
+      return p.fetch(req, env, ctx);
     }
 
-    const out = await handleRpc(payload as Json, me, agents, env, ctx);
-    return out === null ? new Response(null, { status: 202, headers: CORS }) : json(out);
+    // Without sign-in: member tokens in the header.
+    if (/^\/mcp\/?$/.test(url.pathname)) {
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+      const gate = await tokenGate(req, env, bearer);
+      return gate instanceof Response ? gate : serveMcp(req, env, ctx, gate.me);
+    }
+    return json({ error: "Not found" }, 404);
   },
 
   /**

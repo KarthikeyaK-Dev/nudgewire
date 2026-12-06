@@ -6,12 +6,15 @@
  *   npx nudgewire setup --agent work         ...naming this account's sessions work-<folder>
  *   npx nudgewire setup --config-dir ~/.claude-work   ...for a second Claude Code account
  *   npx nudgewire setup --url https://<server> --token <token>   join a cloud mailbox instead
+ *   npx nudgewire setup --url https://<server> --login           ...signing in with GitHub instead of a token
  *   npx nudgewire remove [--config-dir ...]  take it out of Claude Code again
  *   npx nudgewire status                     mailbox file, sessions, unhandled mail
  *   npx nudgewire doorbell --name <name>     the doorbell (see README)
  *   npx nudgewire server                     the MCP server itself (Claude Code runs this)
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -63,12 +66,49 @@ function claude(args, configDir) {
 /** Where setup --url keeps a cloud server's address and token for the doorbell (one file per account). */
 const cloudFile = (configDir) => join(homedir(), ".nudgewire", `cloud-${basename(configDir || ".claude")}.json`);
 
+/** Open a URL in the default browser, without a shell (the URL has & in it). */
+function openBrowser(url) {
+  const [cmd, args] = WIN ? ["rundll32", ["url.dll,FileProtocolHandler", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  if (process.env.NUDGEWIRE_NO_BROWSER) return; // tests
+  try { spawn(cmd, args, { stdio: "ignore", detached: true }).unref(); } catch {}
+}
+
+/**
+ * Sign in with GitHub in the browser; the server hands this command a key of its own
+ * on 127.0.0.1 (like `gh auth login`). Nobody has to pass a token around.
+ */
+async function browserLogin(url) {
+  const state = randomBytes(24).toString("base64url");
+  return new Promise((resolveToken, reject) => {
+    const server = createServer((req, res) => {
+      const u = new URL(req.url, "http://127.0.0.1");
+      if (u.pathname !== "/done") { res.writeHead(404).end(); return; }
+      const ok = u.searchParams.get("state") === state && u.searchParams.get("token");
+      res.writeHead(ok ? 200 : 400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(ok
+        ? `<!doctype html><meta charset="utf-8"><title>Signed in</title><body style="font:16px system-ui;max-width:32rem;margin:15vh auto">
+           <h1>Signed in as ${String(u.searchParams.get("member")).replace(/[<>&"]/g, "")}</h1><p>You can close this tab and go back to the terminal.</p>`
+        : "<!doctype html><p>This sign-in didn't match. Run the command again.</p>");
+      if (!ok) return;
+      clearTimeout(timer);
+      server.close();
+      resolveToken(u.searchParams.get("token"));
+    });
+    const timer = setTimeout(() => { server.close(); reject(new Error("Sign-in timed out after 5 minutes.")); }, 5 * 60_000);
+    server.listen(0, "127.0.0.1", () => {
+      const login = `${url}/cli/login?port=${server.address().port}&state=${state}`;
+      console.log(`Opening your browser to sign in with GitHub. If it doesn't open, visit:\n  ${login}\n`);
+      openBrowser(login);
+    });
+  }).catch((e) => die(e.message));
+}
+
 async function setupCloud() {
   const url = opt("url").replace(/\/+$/, "").replace(/\/mcp$/, "");
-  const token = opt("token");
-  const local = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url);
+  const local =/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url);
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url) && !local) die("--url: the server's address, like https://nudgewire.example.workers.dev");
-  if (!token || token.length < 20 || /\s/.test(token)) die("--token: the token you were given (no spaces).");
+  const token = rest.includes("--login") ? await browserLogin(url) : opt("token");
+  if (!token || token.length < 20 || /\s/.test(token)) die("--token: the token you were given (no spaces), or use --login to sign in with GitHub.");
   const configDir = home(opt("config-dir"));
   if (configDir && !existsSync(configDir)) die(`No such folder: ${configDir}`);
 
@@ -191,6 +231,7 @@ switch (cmd) {
 
   npx nudgewire setup [--agent <name>] [--config-dir <folder>]   add it to Claude Code
   npx nudgewire setup --url <server> --token <token>            join a cloud mailbox
+  npx nudgewire setup --url <server> --login                    join one by signing in with GitHub
   npx nudgewire remove [--config-dir <folder>]                  take it out again
   npx nudgewire status                                          mailbox, sessions, unhandled mail
   npx nudgewire doorbell --name <name>                          wake a session when mail arrives

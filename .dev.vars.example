@@ -2,3 +2,6 @@
 AGENT_TOKENS={"personal-claude":"dev-personal-claude-token","work-claude":"dev-work-claude-token"}
 # Optional instant wake-up (Claude Code routine API triggers):
 # AGENT_TRIGGERS={"work-claude":{"routine_id":"trig_...","token":"sk-ant-oat01-..."}}
+# Optional GitHub sign-in (values from your GitHub OAuth App; tests use a fake GitHub instead):
+# GITHUB_CLIENT_ID=...
+# GITHUB_CLIENT_SECRET=...
