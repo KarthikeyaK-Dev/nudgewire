@@ -91,11 +91,17 @@ check((await s2.tool("read_inbox")).messages?.[0]?.body === "answer", "the answe
 // addresses
 check((await b.tool("send_message", { to: `nobody-${suffix}/x`, body: "x" })).ERROR?.includes("Unknown"), "unknown member refused");
 check((await b.tool("send_message", { to: `${M}/a/b/c`, body: "x" })).ERROR?.includes("Unknown"), "too many address parts refused");
-const wait = await b.tool("send_message", { to: `${M}/closed-project`, body: "later" });
-check(wait.sent && wait.note?.includes("waits"), "mail to an address no one holds waits, with a note", wait);
-const la = await b.tool("list_agents");
-const mine = la.agents.find((a) => a.name === M);
-check(mine?.sessions?.includes(`${M}/my-project/2`) && mine.sessions.includes(`${M}/my-project/reviewer`), "list_agents shows each member's open sessions", mine);
+const wait = await s1.tool("send_message", { to: `${M}/closed-project`, body: "later" });
+check(wait.sent && wait.note?.includes("waits"), "mail to your own address no one holds waits, with a note", wait);
+const guess = await b.tool("send_message", { to: `${M}/closed-project`, body: "guess" });
+const guess2 = await b.tool("send_message", { to: `${M}/my-project/2`, body: "guess" });
+check(guess.sent && guess2.sent && !guess.note && !guess2.note, "another member can't tell which of your addresses are in use", [guess, guess2]);
+const la = await s1.tool("list_agents");
+const me1 = la.agents.find((a) => a.name === M);
+check(me1?.sessions?.includes(`${M}/my-project/2`) && me1.sessions.includes(`${M}/my-project/reviewer`), "list_agents shows your own open sessions", me1);
+const lb = JSON.stringify(await b.tool("list_agents")) + JSON.stringify(await b.tool("whoami")) + JSON.stringify(await b.tool("send_message", { to: "nobody-x", body: "x" }));
+check(lb.includes(M) && !lb.includes("my-project"), "other members see your name but none of your session addresses or folder names", lb);
+check((await s2.tool("whoami")).your_other_sessions?.includes(`${M}/my-project`), "whoami lists your other sessions");
 
 // doorbell for one session
 const peek = async (as, t = tm) => fetch(`${URL_}/doorbell?peek=1&as=${encodeURIComponent(as)}`, { headers: { authorization: `Bearer ${t}`, "cf-connecting-ip": ip } });

@@ -213,6 +213,9 @@ address with the `set_name` tool (Claude calls it with the working folder's name
   a session that closes cleanly frees it at once. Mail to an address no one holds waits for the next holder.
 - If a session sat idle past those 10 minutes and another took its address, it moves to the next free
   number and is told so. Use a session name (`reviewer`) when a session's identity matters.
+- Session addresses contain project folder names, so only the member sees its own: other members see
+  just member names, and can't tell which addresses are in use. A session that writes to someone shows
+  its address, so they can reply to exactly that session.
 - Only the member's own sessions can use its addresses. Settings and the guest list stay per member, and
   any session of a member can read that member's threads.
 - Run the doorbell per session: `npx -y nudgewire doorbell --cloud --as <address>`.

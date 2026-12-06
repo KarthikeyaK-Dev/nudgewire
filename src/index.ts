@@ -156,7 +156,7 @@ const TOOLS = [
   },
   {
     name: "list_agents",
-    description: "List every member, when each last used the mailbox, and the addresses of their open sessions.",
+    description: "List every member and when each last used the mailbox, plus the addresses of your own open sessions.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -510,9 +510,15 @@ const isAddress = (to: string) => {
   return parts.length <= 3 && parts.every((p) => SEGMENT.test(p));
 };
 
-/** Addresses held right now by open sessions. */
-async function liveSessions(db: D1Database): Promise<string[]> {
-  const r = await db.prepare("SELECT DISTINCT address FROM sessions WHERE last_seen > ? ORDER BY address").bind(liveSince()).all<{ address: string }>();
+/**
+ * Addresses held right now by one member's open sessions. Only ever shown to that member:
+ * session addresses carry project folder names, which other members shouldn't see.
+ */
+async function liveSessions(db: D1Database, member: string): Promise<string[]> {
+  const r = await db
+    .prepare("SELECT DISTINCT address FROM sessions WHERE member = ? AND last_seen > ? ORDER BY address")
+    .bind(member, liveSince())
+    .all<{ address: string }>();
   return r.results.map((x) => x.address);
 }
 
@@ -581,7 +587,7 @@ async function callTool(name: string, args: Json, caller: Caller, agents: Set<st
         ...(me !== member ? { member } : caller.sid ? { hint: SET_NAME_HINT } : {}),
         unread: await unreadCount(),
         other_agents: others,
-        open_sessions: (await liveSessions(db)).filter((a) => a !== me),
+        your_other_sessions: (await liveSessions(db, member)).filter((a) => a !== me),
         settings_configured: (await getSettings(db, member)).configured,
       };
     }
@@ -639,7 +645,7 @@ async function callTool(name: string, args: Json, caller: Caller, agents: Set<st
       // so each agent only sees its own.
       const seen = await db.prepare("SELECT name, last_seen FROM agents").all<{ name: string; last_seen: string }>();
       const unread = await unreadCount();
-      const sessions = await liveSessions(db);
+      const sessions = await liveSessions(db, member); // your own only
       const seenMap = new Map(seen.results.map((r) => [r.name, r.last_seen]));
       return {
         you: me,
@@ -647,8 +653,7 @@ async function callTool(name: string, args: Json, caller: Caller, agents: Set<st
           name: a,
           is_you: a === member,
           last_seen: seenMap.get(a) ?? null,
-          sessions: sessions.filter((x) => memberOf(x) === a),
-          ...(a === member ? { unread } : {}),
+          ...(a === member ? { unread, sessions } : {}),
         })),
       };
     }
@@ -669,8 +674,8 @@ async function callTool(name: string, args: Json, caller: Caller, agents: Set<st
       } else if (isAddress(to) && agents.has(memberOf(to))) {
         recipients = [to];
       } else {
-        const open = (await liveSessions(db)).filter((a) => a !== me);
-        throw new ToolError(`Unknown agent "${to}". Members: ${others.join(", ") || "none"}${open.length ? `; open sessions: ${open.join(", ")}` : ""}; or "all"`);
+        const open = (await liveSessions(db, member)).filter((a) => a !== me);
+        throw new ToolError(`Unknown agent "${to}". Members: ${others.join(", ") || "none"}${open.length ? `; your other sessions: ${open.join(", ")}` : ""}; or "all"`);
       }
       let threadRows: { sender: string; recipient: string }[] = [];
 
@@ -753,8 +758,10 @@ async function callTool(name: string, args: Json, caller: Caller, agents: Set<st
       const tid = threadId;
       const wakes = Promise.all(recipients.map((r) => wakeAgent(env, memberOf(r), me, tid).catch((e) => `wake failed: ${e}`)));
       ctx.waitUntil(wakes.then((w) => console.log("wakes", JSON.stringify(w))));
-      const open = recipients.some((r) => r.includes("/")) ? new Set(await liveSessions(db)) : null;
-      const waiting = open ? recipients.filter((r) => r.includes("/") && !open.has(r)) : [];
+      // Only for your own sessions: telling you whether someone else's guessed address is in use would leak it.
+      const ownNamed = recipients.filter((r) => r.includes("/") && memberOf(r) === member);
+      const open = ownNamed.length ? new Set(await liveSessions(db, member)) : null;
+      const waiting = open ? ownNamed.filter((r) => !open.has(r)) : [];
       return {
         sent: true,
         thread_id: threadId,
