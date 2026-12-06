@@ -54,7 +54,10 @@ function page(title: string, body: string, status = 200, headers?: Headers): Res
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.25rem;color:#1f2328}
 h1{font-size:1.35rem}.box{border:1px solid #d0d7de;border-radius:10px;padding:1.25rem 1.5rem}
 .warn{background:#fff8c5;border-radius:6px;padding:.6rem .8rem}button{font:inherit;padding:.5rem 1.1rem;border-radius:6px;border:1px solid #1f883d;background:#1f883d;color:#fff;cursor:pointer}
-button.no{background:#fff;color:#1f2328;border-color:#d0d7de}small{color:#59636e}</style></head>
+button.no{background:#fff;color:#1f2328;border-color:#d0d7de}small{color:#59636e}
+ol.steps{list-style:none;padding:0;margin:0 0 1.2rem;display:flex;gap:.4rem;font-size:.85rem;color:#59636e}
+ol.steps li{flex:1;border-top:3px solid #d0d7de;padding-top:.35rem}ol.steps li.on{border-color:#1f883d;color:#1f2328;font-weight:600}
+details{margin-top:1rem;color:#59636e;font-size:.9rem}</style></head>
 <body><div class="box">${body}</div></body></html>`,
     { status, headers: h },
   );
@@ -110,22 +113,29 @@ async function memberForGithub(env: AuthEnv, login: string): Promise<string | nu
 const notInvited = (login: string) =>
   page(
     "Not on the guest list",
-    `<h1>Not on the guest list</h1><p>You signed in to GitHub as <strong>${esc(login)}</strong>, but this mailbox doesn't
-     have that account on its guest list.</p><p>Ask the mailbox owner to add you: <code>node scripts/members.mjs add &lt;name&gt; --github ${esc(login)}</code></p>`,
+    `<h1>Not on the guest list</h1><p>GitHub confirmed you are <strong>${esc(login)}</strong>, but this mailbox doesn't
+     have that account on its guest list, so nothing was connected.</p><p>Ask the mailbox owner to add you: <code>node scripts/members.mjs add &lt;name&gt; --github ${esc(login)}</code></p>`,
     403,
   );
 
 // ---------------------------------------------------------------- MCP OAuth (/authorize, /callback)
+/** Where the user is in the sign-in: 1 here, 2 at GitHub, 3 back in their app. */
+const steps = (at: 1 | 2 | 3) =>
+  `<ol class="steps">${["1. Allow the app", "2. Confirm on GitHub", "3. Back to your app"].map((t, i) => `<li${i + 1 === at ? ' class="on"' : ""}>${t}</li>`).join("")}</ol>`;
+
 function consentPage(d: Awaited<ReturnType<OAuthHelpers["describeConsent"]>>, handle: string, headers: Headers) {
   return page(
-    "Sign in to Nudgewire",
-    `<h1>Let <strong>${esc(d.clientName)}</strong> use your Nudgewire mailbox?</h1>
-<p>It will be able to read and send mail as you. You'll sign in with GitHub next.</p>
-<p><small>${d.clientDomain ? `Published by <strong>${esc(d.clientDomain)}</strong>.` : "This app registered itself, so its name is not verified."}
-Access goes to <strong>${esc(d.redirectHost)}</strong>.</small></p>
-${d.redirectIsLoopback ? `<p class="warn">This sends access to an app on <strong>your computer</strong>. Continue only if you just started signing in from it.</p>` : ""}
+    "Connect to Nudgewire",
+    `${steps(1)}
+<h1>Connect <strong>${esc(d.clientName)}</strong> to your Nudgewire mailbox?</h1>
+<p>${d.redirectIsLoopback ? "A program on <strong>this computer</strong>" : `An app at <strong>${esc(d.redirectHost)}</strong>`} wants to read and send your
+Nudgewire mail. Allow it only if <strong>you</strong> just started connecting it.</p>
+<p>Next, GitHub asks you to confirm which account you are. Nudgewire learns only your GitHub username,
+never your password, and checks it against the mailbox's guest list.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(handle)}">
-<p><button name="decision" value="approve">Continue with GitHub</button> <button class="no" name="decision" value="deny">Cancel</button></p></form>`,
+<p><button name="decision" value="approve">Allow, and continue to GitHub</button> <button class="no" name="decision" value="deny">Cancel</button></p></form>
+<details><summary>Details</summary><p>${d.clientDomain ? `Published by <strong>${esc(d.clientDomain)}</strong>.` : "The app named itself when it connected, so the name above isn't verified: that's why you're asked to allow it."}
+Access is sent to <strong>${esc(d.redirectHost)}</strong>${d.redirectIsLoopback ? " (your own computer)" : ""}.</p></details>`,
     200,
     headers,
   );
@@ -199,10 +209,12 @@ async function cliLogin(req: Request, env: AuthEnv, origin: string): Promise<Res
     // A confirmation step, so a link alone can't start a sign-in.
     return page(
       "Sign in to Nudgewire",
-      `<h1>Sign in to this Nudgewire mailbox from the command line?</h1>
-<p>Continue only if you just ran <code>nudgewire setup --login</code> on this computer. The command will receive a key
-that lets your Claude Code read and send mail as you.</p>
-<form method="post"><p><button>Continue with GitHub</button></p></form>`,
+      `${steps(1)}
+<h1>Connect this computer to your Nudgewire mailbox?</h1>
+<p>Allow this only if <strong>you</strong> just ran <code>nudgewire setup --login</code> here. The command will get a key
+that lets Claude Code on this computer read and send your mail.</p>
+<p>Next, GitHub asks you to confirm which account you are. Nudgewire learns only your GitHub username.</p>
+<form method="post"><p><button>Allow, and continue to GitHub</button></p></form>`,
     );
   }
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });

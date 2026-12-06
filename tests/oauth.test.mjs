@@ -131,7 +131,7 @@ async function signIn(login, decision = "approve") {
 }
 
 const s1 = await signIn(aliceGh.toUpperCase()); // GitHub logins are case-insensitive
-check(s1.consentStatus === 200 && s1.html.includes("Test &#60;b&#62;Client&#60;/b&#62;") && s1.html.includes("your computer"), "consent page: escaped client name, local-app warning");
+check(s1.consentStatus === 200 && s1.html.includes("Test &#60;b&#62;Client&#60;/b&#62;") && s1.html.includes("this computer"), "consent page: escaped client name, local-app warning");
 check(s1.afterConsent?.startsWith("http://127.0.0.1:8798/login/oauth/authorize") && s1.afterConsent.includes("code_challenge"), "approve: off to GitHub with PKCE", s1.afterConsent);
 const back = s1.final ? new URL(s1.final) : null;
 check(back?.origin + back?.pathname === REDIRECT && back.searchParams.get("state") === "st-123" && back.searchParams.get("code"), "GitHub sign-in on the guest list: code sent back to the app", s1.final);
@@ -166,7 +166,7 @@ const loginUrl = out.match(/(http\S+\/cli\/login\?\S+)/)?.[1];
 check(!!loginUrl, "setup --login prints the sign-in link", out);
 const jar = new Jar();
 const confirm = await go(loginUrl, jar);
-check(confirm.status === 200 && (await confirm.text()).includes("from the command line"), "CLI sign-in asks for confirmation first");
+check(confirm.status === 200 && (await confirm.text()).includes("setup --login"), "CLI sign-in asks for confirmation first");
 const toGh = await go(loginUrl, jar, { method: "POST" });
 const fromGh = await go(toGh.headers.get("location"), jar);
 const stolen = await fetch(fromGh.headers.get("location"), { redirect: "manual" }); // same code, other browser (no cookie)
