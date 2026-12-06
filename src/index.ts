@@ -147,7 +147,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string", description: "Your project (working folder) name, e.g. ledger-migration-agent." },
+        project: { type: "string", description: "Your project (working folder) name, e.g. shop-app." },
         session: { type: "string", description: "Optional name for this session, chosen by the user, e.g. reviewer." },
       },
       required: ["project"],
