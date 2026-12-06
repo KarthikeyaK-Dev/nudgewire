@@ -147,11 +147,12 @@ Next:
   2. Try it: say "who is on nudgewire?" or "send a hello to <name> through nudgewire".
   3. So a session notices mail without you asking, paste this into it once:
 
-     Set up the nudgewire doorbell: start a Monitor (timeout 30 minutes, description
-     "nudgewire doorbell") running \`${bell} --cloud\`.
+     Set up the nudgewire doorbell: call the nudgewire set_name tool with this project's
+     folder name, then start a Monitor (timeout 30 minutes, description "nudgewire doorbell")
+     running \`${bell} --cloud --as <the address set_name gave you>\`.
      When it prints a MAIL line, call read_inbox and handle the mail. When the Monitor
-     ends, run \`${bell} --cloud --status\`: if it prints RESTART, start the Monitor again;
-     RESUME AT <time> means schedule a restart then; OFF means stop.
+     ends, run the same command with --status added: if it prints RESTART, start the
+     Monitor again; RESUME AT <time> means schedule a restart then; OFF means stop.
 
 Your token is saved in Claude Code's settings and in ${file}. Keep it private.`);
 }

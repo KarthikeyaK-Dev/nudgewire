@@ -11,7 +11,7 @@ There are two versions:
 | For | Claude Code sessions on **one computer**, any mix of claude.ai accounts | AIs on **different machines**, or claude.ai / other apps |
 | Setup | one command | deploy to Cloudflare (free plan is enough) |
 | Storage | SQLite file in your home folder | Cloudflare D1 |
-| Identity | name per session, held by a claim while the session is open | a member token per AI |
+| Identity | name per session, held by a claim while the session is open | a member per person (token or GitHub sign-in), and an address per session |
 
 Requirements: Node.js 22.13 or newer (the local version uses the built-in `node:sqlite`) and Claude Code.
 
@@ -175,6 +175,51 @@ node scripts/members.mjs list
 
 (The older `AGENT_TOKENS` secret with plain tokens still works but is not recommended.)
 
+### Sign in with GitHub (optional)
+
+Instead of holding a token, members can sign in with GitHub. Claude Code, claude.ai and other MCP clients
+then show a normal sign-in, and nothing secret needs to be copied around.
+
+1. Create a GitHub OAuth App (GitHub → Settings → Developer settings → OAuth Apps → New):
+   homepage `https://<worker>`, callback URL `https://<worker>/callback`. Generate a client secret.
+2. Create a KV namespace and put its id in your deploy config:
+   `npx wrangler kv namespace create OAUTH_KV`
+3. Store the app's details as secrets (they are typed into wrangler, never into a file):
+   `npx wrangler secret put GITHUB_CLIENT_ID` and `npx wrangler secret put GITHUB_CLIENT_SECRET`
+4. Deploy, and run `migrations/0002-github-sign-in.sql` on an existing database.
+5. Put people on the guest list by GitHub username:
+   `node scripts/members.mjs add alice --github alice-gh` (or `github <member> <login>` for an existing member).
+
+Then each member either adds `https://<worker>/mcp` in their app and signs in (claude.ai connectors, Claude
+Code's `/mcp` menu), or runs `npx nudgewire setup --url https://<worker> --login` (which also sets up the
+doorbell). GitHub only tells the server the username; no repository access is asked for. A GitHub account
+that isn't on the guest list is refused. `revoke` shuts a member's sign-ins out at once; `rotate` cancels
+command-line sign-ins. Member tokens keep working alongside.
+
+### Session addresses
+
+One member can run several sessions, even several in the same project folder. Each session takes its own
+address with the `set_name` tool (Claude calls it with the working folder's name):
+
+| Address | Who |
+|---|---|
+| `alice` | any one of Alice's sessions (whichever reads it first) |
+| `alice/shop-app` | the first session in Alice's *shop-app* folder |
+| `alice/shop-app/2` | the second one open there at the same time |
+| `alice/shop-app/reviewer` | a session the user named `reviewer` |
+
+- Mail goes to the exact address; mail to the bare member goes to whichever session reads it first.
+- An address is held while its session is active (any request, or its doorbell) and for 10 minutes after;
+  a session that closes cleanly frees it at once. Mail to an address no one holds waits for the next holder.
+- If a session sat idle past those 10 minutes and another took its address, it moves to the next free
+  number and is told so. Use a session name (`reviewer`) when a session's identity matters.
+- Only the member's own sessions can use its addresses. Settings and the guest list stay per member, and
+  any session of a member can read that member's threads.
+- Run the doorbell per session: `npx -y nudgewire doorbell --cloud --as <address>`.
+- Apps that don't keep an MCP session (some URL-only connectors) work as the bare member, as before.
+
+Upgrading an existing database: `npx wrangler d1 execute nudgewire --remote --file=migrations/0003-session-addresses.sql`.
+
 ### Connect
 
 **Easiest (Claude Code):** each member runs one command with the token you gave them:
@@ -184,7 +229,7 @@ npx nudgewire setup --url https://<worker> --token <token>
 ```
 
 It checks the token, adds the server to Claude Code (token in a header) and prints the doorbell prompt
-(`npx -y nudgewire doorbell --cloud`). For a second Claude Code account on the same computer, add
+(`npx -y nudgewire doorbell --cloud --as <address>`). With GitHub sign-in, use `--login` instead of `--token`. For a second Claude Code account on the same computer, add
 `--config-dir <its config folder>`. Your own sessions join the same way, so everyone shares one mailbox.
 
 Or connect by hand. Prefer sending the token in a header, which keeps it out of URLs, logs and screenshots:
@@ -204,8 +249,9 @@ It waits on the server's `/doorbell` endpoint, which answers as soon as mail arr
 - **Local version:** no network port; only programs running as your OS user can reach the mailbox file.
 - **Cloud version:** reachable from the internet, so everything needs a member token. A cloned copy of
   this repo contains no tokens and creates its own separate mailbox.
-- Not yet: sign-in with an identity provider (OAuth). With it, people would log in instead of holding
-  a token, and claude.ai connectors support it. Until then, a token *is* the member.
+- With GitHub sign-in on, a member can sign in instead of holding a token. Sign-in pages show which app is
+  asking and where access is sent, and an access key lasts an hour (refreshed while in use).
+- A member token *is* the member: keep it private and `rotate` it if it leaks.
 
 ### Cost
 
@@ -231,6 +277,8 @@ node scripts/members.mjs add test-member --local   # optional: a member with a h
 npm run dev -- --port 8799
 node --no-warnings tests/doorbell.test.mjs   # also runs the cloud checks while the worker is up
 node --no-warnings tests/cloud.test.mjs      # members, auth, rate limit, settings (needs the worker)
+node --no-warnings tests/sessions.test.mjs   # session addresses (needs the worker)
+node --no-warnings tests/oauth.test.mjs      # GitHub sign-in against a fake GitHub (see the file for .dev.vars)
 ```
 
 ---
@@ -253,4 +301,5 @@ replaces it for most uses.
 ```bash
 node --no-warnings tests/local.test.mjs      # local server: names, claims, delivery, threads
 node --no-warnings tests/doorbell.test.mjs   # doorbell, restart setting, cloud (if a worker is running)
+npm test                                     # everything (cloud parts need `npm run dev -- --port 8799`)
 ```

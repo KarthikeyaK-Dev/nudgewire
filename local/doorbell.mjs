@@ -5,6 +5,7 @@
  * session wakes only when there is mail; waiting costs no Claude usage.
  *
  *   Local mailbox (same PC):   node doorbell.mjs --name <your mailbox name>
+ *   Cloud, one session:        node doorbell.mjs --cloud --as <member>/<project>[/<session>]
  *   Cloud mailbox (Cloudflare): node doorbell.mjs --url https://<worker>/mcp/<your token>
  *
  * Mail that was already waiting when the doorbell starts is announced at once.
@@ -191,11 +192,14 @@ function cloudTarget(url) {
   return { origin, token };
 }
 
+/** --as: watch one session's address (from set_name) instead of the whole member. */
+const asParam = () => (args.as ? `&as=${encodeURIComponent(args.as)}` : "");
+
 /** --status for a cloud mailbox: the member's own saved settings decide. */
 async function cloudStatus(url) {
   const { origin, token } = cloudTarget(url);
   try {
-    const res = await fetch(`${origin}/doorbell?peek=1`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
+    const res = await fetch(`${origin}/doorbell?peek=1${asParam()}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) });
     if (res.ok) {
       const d = await res.json();
       if (d.settings) policy = parsePolicy(d.settings, "your mailbox settings");
@@ -214,9 +218,13 @@ async function cloud(url) {
     checkHours(policy);
     try {
       // The server holds this request open until mail arrives or ~25 s pass.
-      const res = await fetch(`${bell}?after=${last}`, { headers, signal: AbortSignal.timeout(40_000) });
+      const res = await fetch(`${bell}?after=${last}${asParam()}`, { headers, signal: AbortSignal.timeout(40_000) });
       if (res.status === 401) {
         say("doorbell error: the mailbox rejected this token (wrong, rotated or revoked)");
+        process.exit(1);
+      }
+      if (res.status === 403) {
+        say(`doorbell error: "${args.as}" isn't one of this member's addresses`);
         process.exit(1);
       }
       if (res.status === 429) {

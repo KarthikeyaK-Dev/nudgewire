@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS messages (
   read_at     TEXT,          -- set once handled (reply in thread, ack, or second hand-out)
   delivered_at TEXT,         -- last time it was handed out
   deliveries  INTEGER NOT NULL DEFAULT 0,
+  delivered_to TEXT,         -- the session address it was last handed to
   auto        INTEGER NOT NULL DEFAULT 0  -- 1 = sent by the AI on its own, 0 = a person asked
 );
 
@@ -75,3 +76,16 @@ CREATE TABLE IF NOT EXISTS cli_logins (
   verifier    TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
+
+-- Sessions (one per MCP connection, by Mcp-Session-Id) and the address each holds:
+-- <member>/<project>, <member>/<project>/2, or <member>/<project>/<name>. See set_name.
+CREATE TABLE IF NOT EXISTS sessions (
+  member      TEXT NOT NULL,
+  id          TEXT NOT NULL,
+  project     TEXT NOT NULL,
+  address     TEXT NOT NULL,
+  claimed_at  TEXT NOT NULL,
+  last_seen   TEXT NOT NULL,
+  PRIMARY KEY (member, id)
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_address ON sessions (address, last_seen);
