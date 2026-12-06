@@ -6,7 +6,7 @@
  * in the other's inbox at once. Works whichever claude.ai account each
  * session is logged into. Nothing leaves this computer.
  *
- * Names: <NUDGEWIRE_AGENT>-<project folder>, e.g. "personal-ledger-migration-agent".
+ * Names: <NUDGEWIRE_AGENT>-<project folder>, e.g. "personal-shop-app".
  * NUDGEWIRE_AGENT defaults to the account taken from CLAUDE_CONFIG_DIR
  * (".claude-work" -> "work"). NUDGEWIRE_NAME sets the whole name instead.
  * Senders may use just the prefix ("work") when only one session has it.
