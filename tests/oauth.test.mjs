@@ -40,6 +40,8 @@ const gh = createServer(async (req, res) => {
   const u = new URL(req.url, "http://127.0.0.1:8798");
   if (u.pathname === "/login/oauth/authorize") {
     if (u.searchParams.get("client_id") !== "test-client") return res.writeHead(400).end("bad client");
+    // Like the real app registration: only the one callback URL is allowed.
+    if (u.searchParams.get("redirect_uri") !== "http://127.0.0.1:8799/callback") return res.writeHead(400).end("The redirect_uri is not associated with this application.");
     const code = b64url(randomBytes(16));
     codes.set(code, { challenge: u.searchParams.get("code_challenge"), login: nextLogin, redirect: u.searchParams.get("redirect_uri") });
     const back = new URL(u.searchParams.get("redirect_uri"));

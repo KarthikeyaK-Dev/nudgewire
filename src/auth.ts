@@ -225,7 +225,8 @@ that lets Claude Code on this computer read and send your mail.</p>
     .bind(await sha256Hex(id), port, cliState, verifier, new Date().toISOString())
     .run();
   const headers = new Headers({
-    location: github(env).authorizeUrl(`${origin}/callback/cli`, id, await pkceChallenge(verifier)),
+    // Same callback URL as MCP sign-in (the one registered on the GitHub app); the cli. prefix routes it.
+    location: github(env).authorizeUrl(`${origin}/callback`, `${CLI_PREFIX}${id}`, await pkceChallenge(verifier)),
     // Binds the GitHub round trip to this browser: a code replayed elsewhere has no cookie.
     "set-cookie": `${CLI_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
     "cache-control": "no-store",
@@ -233,9 +234,13 @@ that lets Claude Code on this computer read and send your mail.</p>
   return new Response(null, { status: 302, headers });
 }
 
-async function cliCallback(req: Request, env: AuthEnv, origin: string): Promise<Response> {
+/** Command-line sign-ins come back to /callback with state "cli.<id>" (older ones: /callback/cli). */
+const CLI_PREFIX = "cli.";
+
+async function cliCallback(req: Request, env: AuthEnv, redirectUri: string): Promise<Response> {
   const params = new URL(req.url).searchParams;
-  const id = params.get("state") ?? "";
+  const state = params.get("state") ?? "";
+  const id = state.startsWith(CLI_PREFIX) ? state.slice(CLI_PREFIX.length) : state;
   const clear = new Headers({ "set-cookie": `${CLI_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
   if (!id || cookie(req, CLI_COOKIE) !== id) {
     return page("Sign-in expired", "<h1>This sign-in can't be finished here</h1><p>It expired or was opened in another browser. Start again from the command line.</p>", 400, clear);
@@ -251,7 +256,7 @@ async function cliCallback(req: Request, env: AuthEnv, origin: string): Promise<
   if (params.get("error") || !params.get("code")) {
     return page("Sign-in cancelled", "<h1>Sign-in cancelled</h1><p>Nothing was changed. You can close this tab.</p>", 400, clear);
   }
-  const login = await github(env).login(params.get("code")!, row.verifier, `${origin}/callback/cli`);
+  const login = await github(env).login(params.get("code")!, row.verifier, redirectUri);
   const member = await memberForGithub(env, login);
   if (!member) return notInvited(login);
 
@@ -294,9 +299,10 @@ export function provider(origin: string, mcp: McpHandler, memberToken: Gate): OA
         const path = new URL(req.url).pathname;
         try {
           if (path === "/authorize") return await mcpAuthorize(req, env, origin);
+          if (path === "/callback" && new URL(req.url).searchParams.get("state")?.startsWith(CLI_PREFIX)) return await cliCallback(req, env, `${origin}/callback`);
           if (path === "/callback") return await mcpCallback(req, env, origin);
           if (path === "/cli/login") return await cliLogin(req, env, origin);
-          if (path === "/callback/cli") return await cliCallback(req, env, origin);
+          if (path === "/callback/cli") return await cliCallback(req, env, `${origin}/callback/cli`);
         } catch (e) {
           if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
           if (e instanceof AuthorizationError) return page("Sign-in problem", `<h1>Sign-in problem</h1><p>${esc(e.description ?? "Please start again.")}</p>`, 400);
